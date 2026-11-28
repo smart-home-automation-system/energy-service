@@ -20,6 +20,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 import java.time.Duration;
 import java.time.LocalTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -105,7 +106,19 @@ class EnergyServiceApplicationTest {
         assertThat(required(23)).containsExactly("energy.elicznik.username", "elicznik-login");
         assertThat(required(24)).containsExactly("energy.elicznik.password", "elicznik-password");
         assertThat(required(25)).containsExactly("energy.elicznik.meter-id", "elicznik-meter-id");
-        assertThat(applicationContext.getEnvironment().getProperty("cholewa.required-properties[26].property")).isNull();
+    }
+
+    //HAS-524: the addresses of the plugs of the load shedding (the manifest), in the order of the list
+    @Test
+    void should_require_the_addresses_of_the_plugs_of_the_load_shedding() {
+        final List<String> variables = List.of("plug-kettle-address", "plug-iron-address", "plug-sauna-preheat-address",
+            "plug-sanctum-heater-address", "plug-coffee-address", "plug-thermomix-address",
+            "plug-washing-machine-address", "plug-dryer-machine-address", "plug-dishwasher-address");
+        for (int i = 0; i < variables.size(); i++) {
+            assertThat(required(26 + i)).containsExactly("energy.shedding.plugs[%d].address".formatted(i),
+                variables.get(i));
+        }
+        assertThat(applicationContext.getEnvironment().getProperty("cholewa.required-properties[35].property")).isNull();
     }
 
     //HAS-336: the charge at 5 kW plus an hour, at most 23 h, the command given two minutes; the baseline of Self Use the

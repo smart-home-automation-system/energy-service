@@ -75,8 +75,12 @@ planned outage of Tauron.
 - **the load shedding during an outage of the grid** (HAS-523, epic HAS-520): the state the plugs, the household
   messages, the air conditioners and the dashboard follow - on at once once the SOLAX shows the grid lost, over once the
   grid is back without a break for 10 minutes (counted anew after every loss) or the switch of the energy page is turned
-  off (on by default); episodes in `load_shedding`, the state in `/status`, continued across a restart. Nothing is
-  switched yet;
+  off (on by default); episodes in `load_shedding`, the state in `/status`, continued across a restart;
+- **the plugs of the load shedding** (HAS-524): while it lasts the kettle, the iron, the sauna preheat and the sanctum
+  heater are cut at once, the coffee machine, the Thermomix, the washing machine, the dryer and the dishwasher once their
+  draw stayed low (the end of their work); after it every plug the service cut is switched back on - a plug off at the
+  start, or switched by hand meanwhile, is left. Their states in `shedding_plug` (a restart during an outage still gives
+  back what it cut), every command in `shedding_plug_command`, all of it in `GET /shedding`;
 - **the grid frequency off its band** (HAS-503): the grid meter outside 49.8 - 50.2 Hz for 2 minutes is an alert on
   Discord naming the likely cause - a generator of Tauron during its outage going on now - with a reminder every hour and
   an info when it is back; the inverters do not connect to such a grid, so the automatic charge waits;
@@ -298,6 +302,12 @@ range seen once it is back inside the band for `back-after` (PT5M); kept in `sou
   `pv-solax-tilt`, `pv-solax-azimuth`, `pv-solax-peak-kwp` and the same for `sofar` (tilt 0 - 90 degrees from the
   horizontal, azimuth -180 - 180 as Open-Meteo counts it, 0 south, -90 east; the peak power in kWp, above 0);
   `energy.forecast.interval` (PT1H, 15 min - 6 h, a bare number is minutes), `energy.forecast.base-url`.
+- **The plugs of the load shedding** (HAS-524): their addresses from the manifest - mandatory, no default: `plug-kettle-address`,
+  `plug-iron-address`, `plug-sauna-preheat-address`, `plug-sanctum-heater-address`, `plug-coffee-address`,
+  `plug-thermomix-address`, `plug-washing-machine-address`, `plug-dryer-machine-address`, `plug-dishwasher-address`; the
+  names, generations and rules in `energy.shedding.plugs` (`at-once`, or `when-idle` with `idle-below-watts` 0.5 - 100 and
+  `idle-for` 1 - 60 min, a bare number minutes), `energy.shedding.command-again-after` (PT1M, 30 s - 10 min, a bare number
+  seconds). **A local run switches the real plugs** during a load shedding.
 - **The judgement of the forecast** (HAS-372): `energy.forecast.initial-performance-ratio` (0.8, 0.3 - 1.0),
   `calibration-days` (28, 7 - 90), `min-calibration-days` (5, at most `calibration-days`), `stale-after` (PT3H, 1 - 24 h),
   `bands.none-below` / `poor-below` / `fair-below` (0.10 / 0.40 / 0.80 of the house load, ascending).
@@ -319,6 +329,7 @@ Under the base path `/home/energy`, routed by the gateway by path, every method.
 | `GET` | `/home/energy/automation` | the settings of the automatic charge before a planned outage (HAS-338): `chargeBeforeOutage` (always written, `false` until turned on), `targetSoc`, `chargePowerKw`, `marginMinutes`, `updatedAt` (left out before the first change); since HAS-523 `loadShedding` - the switch of the load shedding during an outage of the grid (always written, `true` by default) |
 | `PUT` | `/home/energy/automation` | replaces them, body JSON with every field: `chargeBeforeOutage`, `targetSoc` 10 - 100, `chargePowerKw` 1 - 8, `marginMinutes` 0 - 720; `400 INVALID_AUTOMATION` with the reason. Turning the switch off cancels no charge already running |
 | `PUT` | `/home/energy/automation/shedding` | the switch of the load shedding alone (HAS-523), body JSON `{"enabled": true}` or `false`; `400 INVALID_AUTOMATION` without it; answers the settings as `GET /automation`. Turned off it ends a load shedding that lasts with the next pass of its watch (within 15 s) |
+| `GET` | `/home/energy/shedding` | the load shedding and its plugs (HAS-524): `shedding` as `/status` answers it, `plugs` in the order of the list - `name`, `rule` (`at once`, `when idle`), `state` (`none`, `off before`, `waiting` - at work, cut once idle, `cutting` - an off not confirmed, `cut`, `by hand`) and `since`, `reachable` (always written, `null` before the first call), the last `power` (W) and `readAt`, `idleSince` of a waiting plug below its threshold - each left out without one; both parts left out after a start until read. No call to a plug |
 | `GET` | `/home/energy/alerts` | the alarms that last, newest first (HAS-341, the open alarms of the dashboard): `source` (`solax`, `sofar`, `meter`, `phase a` / `b` / `c`, `battery`), `kind` (`silent`, `overload`, `alarm`, `production`, `frequency` - HAS-503, `reserve` - source `solax` the floor of the inverter below the reserve, HAS-518, source `battery` the battery below it, HAS-495), `openedAt` (house time), `detail` - the name of an alarm as the inverter words it (a SOLAX alarm without its code and start), left out for the other kinds; `[]` without one |
 | `POST` | `/home/energy/battery/charge?source=` | a charge of the battery from the grid (HAS-336), body JSON `{"targetSoc": 10-100, "until": "<house time>"}`, both optional (`{}` - to 100 % within the estimate: the SOC to the target at 5 kW plus an hour, at most 23 h); `source` `dashboard` (default) or `automation`. `202` with the run as requested - the command is followed every 10 s. `400 INVALID_CHARGE`, `409 CHARGE_IN_PROGRESS` (a run open or being set back), `409 TARGET_REACHED`, `429 WRITE_TOO_SOON` (at most one write a minute), `503 INVERTER_UNAVAILABLE` (the SOC not known), `503 REGISTRY_UNAVAILABLE`, `404 NOT_FOUND_INVERTER`, `502 DEVICE_FAILED` (the cloud refused the command) |
 | `DELETE` | `/home/energy/battery/charge` | the charge going on ended and the standing Self Use set back - the baseline of the owner, or the battery reserve while it holds (HAS-494); `202` with the run (`ending` while the cloud refused the baseline - tried again every minute); `404 NOT_FOUND_CHARGE`, `429 WRITE_TOO_SOON` |
@@ -382,3 +393,6 @@ services needs `GRANT USAGE, CREATE ON SCHEMA public` before the first start, or
 - `V22` (HAS-523) `load_shedding`: one row an episode of the load shedding - `started_at`, `ended_at` and `ended_by`
   (`grid`, `switch`) together, at most one open (a partial unique index); `energy_automation.load_shedding` - its switch,
   on by default.
+- `V23` (HAS-524) `shedding_plug`: one row a plug of the load shedding by its name - its state (`none`, `off before`,
+  `waiting`, `cutting`, `cut`, `by hand`) and since when, written as an upsert; `shedding_plug_command` - every command
+  (`off`, `on`) with its outcome (`taken`, or `failed` with its cause), kept.

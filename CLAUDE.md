@@ -15,8 +15,8 @@ Tauron (HAS-337), the charge of the battery (HAS-336) and its automation before 
 summary (HAS-339), the irradiance forecast (HAS-371) and its judgement and calibration (HAS-372), the readings of the
 eLicznik portal (HAS-340), the battery reserve (HAS-494), the grid frequency alert (HAS-503), the history of the voltage, the current and the
 frequency (HAS-506), the outages seen after the fact (HAS-505), the settings of the SOLAX read from its dongle
-(HAS-518), the battery below its reserve (HAS-495) and the state of the load shedding (HAS-523), and reviews them in
-IntelliJ.
+(HAS-518), the battery below its reserve (HAS-495), the state of the load shedding (HAS-523) and its plugs (HAS-524), and
+reviews them in IntelliJ.
 
 ## Role in the system
 
@@ -34,7 +34,8 @@ IntelliJ.
   the login of the owner - no official API).
 - Writes: the Self Use work mode of the SOLAX through the SolaX cloud - a charge from the grid, the standing Self Use
   after it (the baseline or the battery reserve, HAS-494) and the reserve itself
-  (HAS-336), at most one command a minute.
+  (HAS-336), at most one command a minute. The plugs of the load shedding (HAS-524): their output 0 over HTTP - a Gen1 by
+  `/relay/0`, a Gen2+ by `Switch.Set` - cut during an outage and switched back on after it.
 - Publishes: the alerts, reminders and infos of the outages of the grid to the exchange `notification` of
   `/notification` (user `notification`, `notification-rabbitmq-password`; HAS-334) - the loss, a low battery and
   the return marked for an SMS; the silence of the SOLAX dongle and the grid meter and the overload of a phase
@@ -93,7 +94,7 @@ IntelliJ.
   `@Scheduled` method is wrapped in `ScheduledPass.bounded`, its limit below its delay and pinned by a
   test that hangs the pass (the reconciliation 1 min, the snapshot 50 s); the scheduler has the pool of
   10 of the library.
-  The outage watch: every 15 s, bounded at 14 s. The load shedding watch: every 15 s, bounded at 14 s. The monitor of
+  The outage watch: every 15 s, bounded at 14 s. The load shedding watch: every 15 s, bounded at 14 s; its plugs every 30 s, bounded at 28 s. The monitor of
   the sources: every minute, bounded at 50 s.
 - **The broker**: one connection, the auto-configured one, to `/device` (user `device`, `rabbitmq-password`),
   the listener with manual ack, prefetch 3 and observation (`EnergyServiceApplicationTest`). The notifications
@@ -636,6 +637,46 @@ IntelliJ.
     answered `{"active": false}`; a second open row refused by the index.
   - Proven by a real outage only (owner rule: no grid cut on purpose): the state seen on it and its end 10 minutes after
     the return.
+- **The plugs of the load shedding** (HAS-524, epic HAS-520, package `shedding.plug`) - what is easy to break:
+  - **The plugs are the manifest's, not the registry's** (as the plugs of aircon-service): `energy.shedding.plugs` of
+    `application.yaml` holds the names (those of `devices.md`), the generation and the rule; the addresses are nine
+    variables of the manifest (`plug-<name>-address`, required - `cholewa.required-properties` by the index of the list, so
+    **a plug added or moved in the list moves the index of its required property too**, pinned by
+    `EnergyServiceApplicationTest`). A list given by another source replaces the one of the yaml whole.
+  - **The list of the owner** (2026-11-28): at once - KETTLE, IRON, SAUNA PREHEAT, SANCTUM HEATER (no service drives it
+    since heating-service 1.21.0, HAS-388: sanctum is heated by its air conditioner, the plug is switched only by hand);
+    when idle - COFFEE 5 W / 5 min, THERMOMIX 5 W / 10 min, WASHING MACHINE 5 W / 15 min, DRYER MACHINE 5 W / 5 min,
+    DISHWASHER 5 W / 10 min (the three appliances by their `ApplianceSettings` of the registry: `idleBelowWatts` and
+    `finishedAfterMinutes`). Pinned by `PlugsPropertiesTest`.
+  - `PlugRules` (pure, `PlugRulesTest`): while active a plug read off for the first time is `off before` and never
+    switched; one on is cut at once, or `waiting` until its draw stays below its threshold for its idle time without a
+    break (a reading at the threshold or without a valid draw counts anew - a Gen1 meter answering `is_valid: false` keeps
+    the plug waiting, never guessed); a plug the service cut, or one waiting, that somebody switched is `by hand` and left
+    alone. After the end every plug the service cut is switched on - one somebody switched on meanwhile is left - and
+    everything else is forgotten (`none`). A plug still cut when a new episode starts stays the service's.
+  - **An off is held as `cutting` before it is sent**: an off that timed out, or a pass cut off by its bound while the off
+    was on its way, is settled by the next read - off is `cut` (it was taken), never `off before`. **A command is one
+    call, never retried in it**; one the plug did not confirm is sent again only once a read shows it was not taken, and
+    not before `command-again-after` (PT1M, 30 s - 10 min, a bare number seconds) - the reading of "never retried" of the
+    task: no blind repeat of a call that may have been carried out. Known: an off that failed holds back the restore of
+    its plug for up to that time when the end comes before the next read.
+  - `SheddingPlugWatch` - every 30 s (30 s after the start), bounded at 28 s (a Gen1 read is two calls - `/meter/0` only
+    for a when-idle plug - then a command, 8 s each at most), the plugs at once, each its own calls and failure
+    (`FailureLog` a plug). Nothing before `LoadSheddingWatch.current()` is known and the states were read from
+    `shedding_plug`; no plug is read while the load shedding is off and nothing is left to give back. **Memory first** as
+    the grid watch: a state held at once, its row stored after (`shedding_plug`, an upsert by the name, V23), every command
+    with its outcome in `shedding_plug_command` (at most 500 waiting in memory, the oldest dropped with a WARN). **The
+    limit**: a restart while the database cannot be reached - the internet down with the grid - loses which plugs were
+    cut; read off after the restart they are `off before` and stay off after the end (the /code-review of HAS-524,
+    accepted as the memory-first trade-off).
+  - Switching only the output keeps a plug that is a BLE / BTHome gateway working as one (THERMOMIX holds the PIRs of the
+    living room and the kitchen). **appliance-service** reads only `/meter/0` of its three plugs: a cut plug reads 0 W -
+    idle, no alert and no cycle - and the cut comes only after the end of a cycle by the same thresholds.
+  - `GET /shedding`: the load shedding as `/status` answers it and every plug in the order of the list - `state` (`none`,
+    `off before`, `waiting`, `cutting`, `cut`, `by hand`) with `since`, `reachable` always written (null before the first
+    call), the last `power` / `readAt` and `idleSince` left out without one; both parts left out until read after a start.
+    The running loads of the messages (HAS-525) are the `waiting` ones.
+  - The first real command is checked on KETTLE with the owner (DoD); proven on a real outage only (owner rule).
 - **The planned outages of Tauron** (HAS-337, package `tauron`) - what is easy to break:
   - **The API** (the one of the Home Assistant integration Eales/tauron-dystrybucja, checked 2026-11-03): `cities?partName=`,
     `streets?partName=&ownerGAID=<the GAID of the town>` (not its OwnerGAID - that answers an empty list), `outages/address`

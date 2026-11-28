@@ -116,6 +116,60 @@ energy:
   # without a break for stable-after (1 - 60 min, a bare number minutes)
   shedding:
     stable-after: PT10M
+    # the plugs cut while it lasts (HAS-524, owner 2026-11-28) - the names of devices.md, the addresses from the manifest
+    # (no default); generation 1 is /relay/0 and /meter/0, 2 and above switch 0 of the RPC. at-once - cut at the start;
+    # when-idle - cut once the draw stayed below idle-below-watts for idle-for (a bare number minutes; the appliances as
+    # appliance-service judges their end). Every plug the service cut is switched back on after the end; one off at the
+    # start, or switched by hand meanwhile, is left
+    plugs:
+      - name: KETTLE
+        address: ${plug-kettle-address}
+        generation: 2
+        rule: at-once
+      - name: IRON
+        address: ${plug-iron-address}
+        generation: 3
+        rule: at-once
+      - name: SAUNA PREHEAT
+        address: ${plug-sauna-preheat-address}
+        generation: 2
+        rule: at-once
+      - name: SANCTUM HEATER
+        address: ${plug-sanctum-heater-address}
+        generation: 1
+        rule: at-once
+      - name: COFFEE
+        address: ${plug-coffee-address}
+        generation: 3
+        rule: when-idle
+        idle-below-watts: 5
+        idle-for: PT5M
+      - name: THERMOMIX
+        address: ${plug-thermomix-address}
+        generation: 3
+        rule: when-idle
+        idle-below-watts: 5
+        idle-for: PT10M
+      - name: WASHING MACHINE
+        address: ${plug-washing-machine-address}
+        generation: 1
+        rule: when-idle
+        idle-below-watts: 5
+        idle-for: PT15M
+      - name: DRYER MACHINE
+        address: ${plug-dryer-machine-address}
+        generation: 1
+        rule: when-idle
+        idle-below-watts: 5
+        idle-for: PT5M
+      - name: DISHWASHER
+        address: ${plug-dishwasher-address}
+        generation: 1
+        rule: when-idle
+        idle-below-watts: 5
+        idle-for: PT10M
+    # a command a plug did not confirm is sent again only once a read shows it was not taken, not before this
+    command-again-after: PT1M
   # the silence of the sources (HAS-332): the dongle of the SOLAX not answering and the grid meter silent on MQTT and
   # RPC for this long is an alert, a reminder every reminder-every while it lasts, an info on its return
   availability:
@@ -326,6 +380,24 @@ cholewa:
       variable: elicznik-password
     - property: energy.elicznik.meter-id
       variable: elicznik-meter-id
+    - property: energy.shedding.plugs[0].address
+      variable: plug-kettle-address
+    - property: energy.shedding.plugs[1].address
+      variable: plug-iron-address
+    - property: energy.shedding.plugs[2].address
+      variable: plug-sauna-preheat-address
+    - property: energy.shedding.plugs[3].address
+      variable: plug-sanctum-heater-address
+    - property: energy.shedding.plugs[4].address
+      variable: plug-coffee-address
+    - property: energy.shedding.plugs[5].address
+      variable: plug-thermomix-address
+    - property: energy.shedding.plugs[6].address
+      variable: plug-washing-machine-address
+    - property: energy.shedding.plugs[7].address
+      variable: plug-dryer-machine-address
+    - property: energy.shedding.plugs[8].address
+      variable: plug-dishwasher-address
 
 server:
   port: 6200
@@ -421,6 +493,17 @@ rabbitmq:
 notification:
   password: test
   env: test
+
+# the plugs of the load shedding at an address nothing listens on
+plug-kettle-address: localhost:1
+plug-iron-address: localhost:1
+plug-sauna-preheat-address: localhost:1
+plug-sanctum-heater-address: localhost:1
+plug-coffee-address: localhost:1
+plug-thermomix-address: localhost:1
+plug-washing-machine-address: localhost:1
+plug-dryer-machine-address: localhost:1
+plug-dishwasher-address: localhost:1
 
 # a meter that is not the one of the house, at an address nothing listens on
 energy:
