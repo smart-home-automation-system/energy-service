@@ -1,11 +1,14 @@
 package cloud.cholewa.energy.shedding.plug;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.StandardEnvironment;
 
@@ -17,6 +20,7 @@ import static org.assertj.core.api.Assertions.tuple;
 //application.yaml as the home profile reads it (HAS-524): the nine plugs of the owner of 2026-11-28 with their rules, the
 //addresses from the manifest; a when-idle plug without its idle settings, an at-once one with them, a name twice and a
 //time out of bounds refuse the start
+@ExtendWith(OutputCaptureExtension.class)
 class PlugsPropertiesTest {
 
     private static final String[] ADDRESSES = {
@@ -51,6 +55,15 @@ class PlugsPropertiesTest {
                     tuple("DRYER MACHINE", "d", 1, SheddingPlug.Rule.WHEN_IDLE, 5.0, Duration.ofMinutes(5)),
                     tuple("DISHWASHER", "x", 1, SheddingPlug.Rule.WHEN_IDLE, 5.0, Duration.ofMinutes(10)));
         });
+    }
+
+    //Spring Boot 4.1 and above (Hibernate Validator 9): @Valid on a list itself is deprecated and warned about at every
+    //start (HV000271, seen on the pod of 0.26.0) - it stands on the type of the elements
+    @Test
+    void should_validate_the_plugs_without_a_warning_of_the_validator(final CapturedOutput output) {
+        contextRunner.run(context -> assertThat(context).hasNotFailed());
+
+        assertThat(output).doesNotContain("HV000271");
     }
 
     //a bare time of the command is seconds
