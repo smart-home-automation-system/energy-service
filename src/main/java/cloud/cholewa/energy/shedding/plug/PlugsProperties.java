@@ -24,7 +24,7 @@ import java.util.Objects;
 @Validated
 @ConfigurationProperties(prefix = "energy.shedding")
 public record PlugsProperties(
-    @NotNull @Valid List<@NotNull SheddingPlug> plugs,
+    @NotNull List<@NotNull @Valid SheddingPlug> plugs,
     @NotNull @DurationUnit(ChronoUnit.SECONDS) @DurationMin(seconds = 30) @DurationMax(minutes = 10)
     Duration commandAgainAfter
 ) {
