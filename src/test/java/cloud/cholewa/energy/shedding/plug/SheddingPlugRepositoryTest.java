@@ -25,8 +25,9 @@ import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-//V23 (HAS-524) in a PostgreSQL in Docker: a plug is one row, written over by the upsert; only the states of PlugState;
-//a command only off or on, taken or failed - and a failure with its words. Without a Docker the test fails
+//V23 (HAS-524) in a PostgreSQL in Docker: a plug is one row, written over by the upsert, and holds only the states of
+//PlugState; a command is an off or an on, taken or failed, and a failed one names its cause. Without a Docker the test
+//fails
 @DataR2dbcTest
 @Testcontainers
 @ActiveProfiles("test")
@@ -89,7 +90,7 @@ class SheddingPlugRepositoryTest {
 
     @Test
     void should_store_a_command_and_refuse_one_out_of_its_rules() {
-        commands.save(SheddingPlugCommandEntity.failed(NOW, "KETTLE", "off", "java.io.IOException: timed out"))
+        commands.save(SheddingPlugCommandEntity.notConfirmed(NOW, "KETTLE", "off", "java.io.IOException: timed out"))
             .map(SheddingPlugCommandEntity::id)
             .as(StepVerifier::create)
             .expectNextCount(1)

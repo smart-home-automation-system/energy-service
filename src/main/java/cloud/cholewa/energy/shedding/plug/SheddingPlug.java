@@ -15,11 +15,11 @@ import org.springframework.boot.convert.DurationUnit;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 
-//A plug cut during the load shedding (HAS-524) - not a device of the registry, as the plugs of aircon-service: its name
-//(the name of devices.md, 1 - 50 characters), its address from the manifest, the generation of the Shelly (1 - /relay/0
-//and /meter/0, 2 and above - Switch.GetStatus and Switch.Set, switch 0) and its rule. at-once - cut at the start; when-idle
-//- cut once its draw stayed below idle-below-watts (0.5 - 100 W) for idle-for (1 - 60 min, a bare number minutes) without
-//a break, both only for that rule
+//A plug cut during the load shedding (HAS-524), not a device of the registry, as the plugs of aircon-service. Its name
+//is the name of devices.md (up to 50 characters), its address comes from the manifest, its generation is that of the
+//Shelly: 1 is read by its relay and meter, 2 and above by switch 0 of the RPC. The rule at once cuts it at the start;
+//the rule when idle cuts it once its draw stayed below the idle watts (0.5 to 100) for the idle time (1 to 60 minutes,
+//a bare number is minutes) without a break, and only that rule has the two
 public record SheddingPlug(
     @NotBlank @Size(max = 50) String name,
     @NotBlank String address,

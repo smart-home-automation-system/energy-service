@@ -146,10 +146,10 @@ public class SheddingPlugWatch {
         hold(plug, PlugRules.afterCommand(heldOf(plug), command, failure == null, now));
         if (failure == null) {
             log.info("The plug {} took {} of the load shedding", plug.name(), wire);
-            command(SheddingPlugCommandEntity.taken(now, plug.name(), wire));
+            command(SheddingPlugCommandEntity.confirmed(now, plug.name(), wire));
         } else {
             log.warn("The plug {} did not confirm {} of the load shedding: {}", plug.name(), wire, failure.toString());
-            command(SheddingPlugCommandEntity.failed(now, plug.name(), wire, failure.toString()));
+            command(SheddingPlugCommandEntity.notConfirmed(now, plug.name(), wire, failure.toString()));
         }
     }
 

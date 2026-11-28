@@ -24,12 +24,12 @@ public record SheddingPlugCommandEntity(
     public static final String FAILED = "failed";
     static final int FAILURE_LENGTH = 200;
 
-    public static SheddingPlugCommandEntity taken(final LocalDateTime at, final String plug, final String command) {
+    public static SheddingPlugCommandEntity confirmed(final LocalDateTime at, final String plug, final String command) {
         return new SheddingPlugCommandEntity(null, at, plug, command, TAKEN, null);
     }
 
-    public static SheddingPlugCommandEntity failed(final LocalDateTime at, final String plug, final String command,
-                                                   final String failure) {
+    public static SheddingPlugCommandEntity notConfirmed(final LocalDateTime at, final String plug,
+                                                         final String command, final String failure) {
         final String cut = failure.length() > FAILURE_LENGTH ? failure.substring(0, FAILURE_LENGTH) : failure;
         return new SheddingPlugCommandEntity(null, at, plug, command, FAILED, cut);
     }

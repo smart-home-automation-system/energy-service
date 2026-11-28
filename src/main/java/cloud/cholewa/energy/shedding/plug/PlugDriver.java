@@ -8,8 +8,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-//Reads and switches a plug of the load shedding (HAS-524) through shelly-client - output 0 of every plug: a Gen1 by
-///relay/0, its draw by /meter/0 (only for a when-idle plug, and only while the meter says its reading is valid); a
+//Reads and switches a plug of the load shedding (HAS-524) through shelly-client - output 0 of every plug: a Gen1 by its
+//relay 0, its draw by meter 0 (only for a when-idle plug, and only while the meter says its reading is valid); a
 //Gen2+ by Switch.GetStatus and Switch.Set of switch 0. Nothing is retried here: a call that fails is the caller's
 //failure. Switching off only the output keeps a plug that is a BTHome / BLE gateway (THERMOMIX) working as one
 @Component
