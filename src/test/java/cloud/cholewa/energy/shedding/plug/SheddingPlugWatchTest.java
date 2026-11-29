@@ -163,6 +163,25 @@ class SheddingPlugWatchTest {
                 tuple("WASHING MACHINE", "on", "taken"));
     }
 
+    //HAS-525: the start of the episode once a whole pass decided its plugs, and the plugs given back after its end
+    @Test
+    void should_tell_the_episode_decided_and_the_plugs_given_back() {
+        assertThat(watch.decidedSince()).isEmpty();
+        final LocalDateTime since = now();
+        shedding(true);
+        pass();
+        assertThat(watch.decidedSince()).contains(since);
+        assertThat(watch.restoredSince(since)).isEmpty();
+
+        reads(KETTLE, new PlugReading(false, 0.0));
+        shedding(false);
+        pass();
+
+        assertThat(watch.decidedSince()).contains(since);
+        assertThat(watch.restoredSince(since)).containsExactly("KETTLE");
+        assertThat(watch.restoredSince(now())).isEmpty();
+    }
+
     @Test
     void should_leave_a_plug_off_at_the_start_off_after_the_end() {
         reads(KETTLE, new PlugReading(false, 0.0));
