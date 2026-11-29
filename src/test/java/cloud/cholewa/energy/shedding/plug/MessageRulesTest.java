@@ -3,7 +3,6 @@ package cloud.cholewa.energy.shedding.plug;
 import cloud.cholewa.home.model.HouseholdEvent;
 import org.junit.jupiter.api.Test;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
@@ -90,7 +89,7 @@ class MessageRulesTest {
             .isEmpty();
         assertThat(MessageRules.due(ended, false, SINCE, PLUGS, List.of("WASHING MACHINE"), later)).containsExactly(
             new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_OVER, List.of("WASHING MACHINE"), NOW));
-        assertThat(MessageRules.OVER_AFTER).isEqualTo(Duration.ofMinutes(5));
+        assertThat(MessageRules.OVER_AFTER.toMinutes()).isEqualTo(5);
     }
 
     @Test

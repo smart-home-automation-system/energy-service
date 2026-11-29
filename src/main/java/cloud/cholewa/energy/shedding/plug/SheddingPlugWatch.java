@@ -88,10 +88,15 @@ public class SheddingPlugWatch {
     Mono<Void> watch() {
         return ScheduledPass.bounded("Load shedding plugs", LIMIT, () -> Mono.justOrEmpty(loadSheddingWatch.current())
             .filterWhen(shedding -> load())
-            .flatMap(shedding -> Flux.fromIterable(properties.plugs())
-                .flatMap(plug -> handle(plug, shedding.active()))
-                .then(Mono.fromRunnable(() -> decided(shedding))))
+            .flatMap(this::handleAll)
             .then(Mono.defer(this::store)));
+    }
+
+    //every plug of the manifest at once; the pass decided the episode once all of them are through
+    private Mono<Void> handleAll(final Shedding shedding) {
+        return Flux.fromIterable(properties.plugs())
+            .flatMap(plug -> handle(plug, shedding.active()))
+            .then(Mono.fromRunnable(() -> decided(shedding)));
     }
 
     //the stored states, once after a start; a plug without a row is none, a row of a plug no longer in the manifest left

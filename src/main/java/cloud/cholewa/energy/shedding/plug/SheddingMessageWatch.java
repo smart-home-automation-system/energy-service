@@ -81,21 +81,29 @@ public class SheddingMessageWatch {
     private Mono<Boolean> load(final Shedding shedding) {
         return Mono.just(loaded.get())
             .filter(Boolean::booleanValue)
-            .switchIfEmpty(Mono.defer(() -> repository.findOfLatestEpisode()
-                .collectList()
-                .filter(rows -> !rows.isEmpty())
-                .map(ToldEpisode::of)
-                .flatMap(told -> resume(told, shedding))
-                .doOnNext(episode::set)
-                .then(Mono.fromCallable(() -> {
-                    loaded.set(true);
-                    return true;
-                }))
-                .onErrorResume(failure -> Mono.fromCallable(() -> {
-                    log.warn("The messages of the load shedding could not be read, tried again with the next pass: {}",
-                        failure.toString());
-                    return false;
-                }))));
+            .switchIfEmpty(Mono.defer(() -> readLatest(shedding)));
+    }
+
+    private Mono<Boolean> readLatest(final Shedding shedding) {
+        return repository.findOfLatestEpisode()
+            .collectList()
+            .filter(rows -> !rows.isEmpty())
+            .map(ToldEpisode::of)
+            .flatMap(told -> resume(told, shedding))
+            .doOnNext(episode::set)
+            .then(Mono.fromCallable(this::markLoaded))
+            .onErrorResume(this::notLoaded);
+    }
+
+    private boolean markLoaded() {
+        loaded.set(true);
+        return true;
+    }
+
+    private Mono<Boolean> notLoaded(final Throwable failure) {
+        log.warn("The messages of the load shedding could not be read, tried again with the next pass: {}",
+            failure.toString());
+        return Mono.just(false);
     }
 
     private Mono<ToldEpisode> resume(final ToldEpisode told, final Shedding shedding) {
@@ -103,9 +111,14 @@ public class SheddingMessageWatch {
             .filter(known -> shedding.active() && known.since().equals(shedding.since()))
             .doOnNext(known -> log.info("The load shedding since {} goes on, told: started {}, running {}",
                 known.since(), known.started(), known.running()))
-            .switchIfEmpty(Mono.just(told)
-                .filter(known -> !shedding.active() && known.started() && !known.over())
-                .flatMap(this::ended));
+            .switchIfEmpty(Mono.defer(() -> endNotTold(told, shedding)));
+    }
+
+    //the episode over while the service was down, its start told and its end not
+    private Mono<ToldEpisode> endNotTold(final ToldEpisode told, final Shedding shedding) {
+        return Mono.just(told)
+            .filter(known -> !shedding.active() && known.started() && !known.over())
+            .flatMap(this::ended);
     }
 
     //the end of an episode told before the restart, from its row - not stored yet: seen now, the grid as it is now
@@ -125,17 +138,32 @@ public class SheddingMessageWatch {
         final LocalDateTime now = now();
         final boolean gridBack = gridBack();
         final ToldEpisode current = episode.updateAndGet(held -> follow(held, shedding, gridBack, now));
-        final List<SheddingMessage> due = plugWatch.plugs()
-            .map(plugs -> MessageRules.due(current, shedding.active(), plugWatch.decidedSince().orElse(null), plugs,
-                current == null ? List.of() : plugWatch.restoredSince(current.since()), now))
-            .orElse(List.of());
-        return Mono.just(due)
+        return Mono.just(due(current, shedding, now))
             .filter(messages -> !messages.isEmpty())
-            .flatMap(messages -> Mono.justOrEmpty(solax())
-                .flatMapMany(inverter -> Flux.fromIterable(messages)
-                    .concatMap(message -> publish(inverter, current.since(), message))
-                    .takeUntil(told -> !told))
-                .then());
+            .flatMap(messages -> tell(current.since(), messages));
+    }
+
+    private List<SheddingMessage> due(final ToldEpisode current, final Shedding shedding, final LocalDateTime now) {
+        final List<String> restored = current == null ? List.of() : plugWatch.restoredSince(current.since());
+        return plugWatch.plugs()
+            .map(plugs -> MessageRules.due(current, shedding.active(), plugWatch.decidedSince().orElse(null), plugs,
+                restored, now))
+            .orElse(List.of());
+    }
+
+    //nothing told before the registry gave the SOLAX - the messages wait for the next pass
+    private Mono<Void> tell(final LocalDateTime since, final List<SheddingMessage> messages) {
+        return Mono.justOrEmpty(solax())
+            .flatMapMany(solax -> tellInOrder(solax, since, messages))
+            .then();
+    }
+
+    //one after the other; a message not told holds back those behind it
+    private Flux<Boolean> tellInOrder(final Inverter solax, final LocalDateTime since,
+                                      final List<SheddingMessage> messages) {
+        return Flux.fromIterable(messages)
+            .concatMap(message -> publish(solax, since, message))
+            .takeUntil(told -> !told);
     }
 
     //the episode the load shedding is in: a new one forgets what was told of the last; an end is seen once, with the grid
@@ -170,41 +198,50 @@ public class SheddingMessageWatch {
     //true once the broker confirmed it - held as told at once and its row queued; false when it could not be told (a
     //WARN), never an error
     private Mono<Boolean> publish(final Inverter solax, final LocalDateTime since, final SheddingMessage message) {
-        return Mono.fromCallable(() -> jsonMapper.writeValueAsString(HouseholdNotification.builder()
-                .event(message.event())
-                .subject(solax.name())
-                .deviceId(solax.id())
-                .occurredAt(message.occurredAt())
-                .reminder(0)
-                .devices(message.devices())
-                .build()))
+        return Mono.fromCallable(() -> json(solax, message))
             .flatMap(notificationPublisher::publishHousehold)
             .timeout(NOTICE_TIMEOUT)
-            .then(Mono.fromCallable(() -> {
-                told(since, message);
-                log.info("The household told: load shedding {} {}", message.wire(), message.devices());
-                return true;
-            }))
-            .onErrorResume(failure -> Mono.fromCallable(() -> {
-                log.warn("The household could not be told: load shedding {} {} - {}", message.wire(),
-                    message.devices(), failure.toString());
-                return false;
-            }));
+            .then(Mono.fromCallable(() -> told(since, message)))
+            .onErrorResume(failure -> notTold(message, failure));
     }
 
-    private void told(final LocalDateTime since, final SheddingMessage message) {
+    private String json(final Inverter solax, final SheddingMessage message) {
+        return jsonMapper.writeValueAsString(HouseholdNotification.builder()
+            .event(message.event())
+            .subject(solax.name())
+            .deviceId(solax.id())
+            .occurredAt(message.occurredAt())
+            .reminder(0)
+            .devices(message.devices())
+            .build());
+    }
+
+    private boolean told(final LocalDateTime since, final SheddingMessage message) {
         episode.updateAndGet(held -> held != null && held.since().equals(since) ? held.told(message) : held);
         unsaved.addLast(LoadSheddingMessageEntity.told(since, message.wire(), message.devices(), now()));
+        log.info("The household told: load shedding {} {}", message.wire(), message.devices());
+        return true;
+    }
+
+    private static Mono<Boolean> notTold(final SheddingMessage message, final Throwable failure) {
+        log.warn("The household could not be told: load shedding {} {} - {}", message.wire(), message.devices(),
+            failure.toString());
+        return Mono.just(false);
     }
 
     //in their order; the first the database does not take ends the store - the rest is tried again with the next pass
     private Mono<Void> store() {
         return Flux.fromIterable(List.copyOf(unsaved))
-            .concatMap(row -> repository.save(row).then(Mono.fromRunnable(() -> unsaved.remove(row))))
+            .concatMap(this::save)
             .then()
             .onErrorResume(failure -> Mono.fromRunnable(() -> log.warn(
                 "The messages of the load shedding could not be stored, tried again with the next pass: {}",
                 failure.toString())));
+    }
+
+    private Mono<Void> save(final LoadSheddingMessageEntity row) {
+        return repository.save(row)
+            .then(Mono.fromRunnable(() -> unsaved.remove(row)));
     }
 
     private LocalDateTime now() {
