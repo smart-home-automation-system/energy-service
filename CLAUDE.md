@@ -15,8 +15,8 @@ Tauron (HAS-337), the charge of the battery (HAS-336) and its automation before 
 summary (HAS-339), the irradiance forecast (HAS-371) and its judgement and calibration (HAS-372), the readings of the
 eLicznik portal (HAS-340), the battery reserve (HAS-494), the grid frequency alert (HAS-503), the history of the voltage, the current and the
 frequency (HAS-506), the outages seen after the fact (HAS-505), the settings of the SOLAX read from its dongle
-(HAS-518), the battery below its reserve (HAS-495), the state of the load shedding (HAS-523) and its plugs (HAS-524), and
-reviews them in IntelliJ.
+(HAS-518), the battery below its reserve (HAS-495), the state of the load shedding (HAS-523), its plugs (HAS-524) and its messages to the
+household (HAS-525), and reviews them in IntelliJ.
 
 ## Role in the system
 
@@ -42,7 +42,8 @@ reviews them in IntelliJ.
   (HAS-332), Discord only; the alarms of the SOLAX from the SolaX cloud (HAS-329); the faults of the SOFAR (HAS-330); an inverter that does not produce in the sun (HAS-333); the planned outages of Tauron (HAS-337) - those of the
   street of the house and their reminders by SMS; the daily energy summary (HAS-339), an info at 21:30; the grid
   frequency off its band (HAS-503), Discord only; a battery reserve the inverter does not hold (HAS-518) and the battery below its
-  reserve (HAS-495), Discord only.
+  reserve (HAS-495), Discord only. In the `household` category (HAS-525, JSON `HouseholdNotification`, worded by
+  notification-service >= 0.16.0): the load shedding started, the loads still at work and the load shedding over.
 - Uses libraries: `cholewa-commons` 2.0.0 since HAS-494 (Boot 4.2.0, `spring-boot-starter-rabbitmq`; 1.14.0 since HAS-340) (the pooled `ConnectionFactory`, the required
   properties, the scheduler pool and `ScheduledPass`, the error contract, `NotificationConnection` and the
   `...Sms` methods of `NotificationPublisher` - HAS-334), `smart-home-sdk` 1.27.0 since HAS-523 (a no-op bump - the household events of the load shedding are published from HAS-525; the registry is read by
@@ -94,7 +95,7 @@ reviews them in IntelliJ.
   `@Scheduled` method is wrapped in `ScheduledPass.bounded`, its limit below its delay and pinned by a
   test that hangs the pass (the reconciliation 1 min, the snapshot 50 s); the scheduler has the pool of
   10 of the library.
-  The outage watch: every 15 s, bounded at 14 s. The load shedding watch: every 15 s, bounded at 14 s; its plugs every 30 s, bounded at 28 s. The monitor of
+  The outage watch: every 15 s, bounded at 14 s. The load shedding watch: every 15 s, bounded at 14 s; its plugs every 30 s, bounded at 28 s; its messages every 15 s, bounded at 14 s. The monitor of
   the sources: every minute, bounded at 50 s.
 - **The broker**: one connection, the auto-configured one, to `/device` (user `device`, `rabbitmq-password`),
   the listener with manual ack, prefetch 3 and observation (`EnergyServiceApplicationTest`). The notifications
@@ -677,6 +678,34 @@ reviews them in IntelliJ.
     call), the last `power` / `readAt` and `idleSince` left out without one; both parts left out until read after a start.
     The running loads of the messages (HAS-525) are the `waiting` ones.
   - The first real command is checked on KETTLE with the owner (DoD); proven on a real outage only (owner rule).
+- **The messages of the load shedding to the household** (HAS-525, epic HAS-520, package `shedding.plug`) - what is easy
+  to break:
+  - **Three events of `smart-home-sdk` 1.27.0**, the subject the SOLAX of the registry (the inverter that judges the grid;
+    before the registry was read nothing is told - one WARN - and the messages wait), `devices` the names of the plugs
+    (at most 20), `reminder` 0. notification-service texts the first two to the members at home and pushes all three; no
+    second outage alert - the alert of the loss is `GridOutageWatch`'s.
+  - `MessageRules` (pure, `MessageRulesTest`): **started** once an episode, only after a whole pass of the plugs decided
+    every plug in it (`SheddingPlugWatch.decidedSince` - the start of the episode that pass saw), naming the plugs
+    `cut` and `cutting`, sent even with none; **running** the `waiting` plugs, with the start and then each plug found
+    waiting later (one unreachable at first), every plug once an episode; **over** once the episode ended and no plug is
+    `cut` or `cutting`, or `OVER_AFTER` (5 min) after the end in any case, naming the plugs switched on again
+    (`SheddingPlugWatch.restoredSince` - a plug of the service back to `none` after the end, in memory: a restart in
+    between names none); never an end without its start told, never twice, and **never with the grid not back**: the
+    end of an episode is seen with the grid of `GET /status` then (after a restart `ended_by` of its row), so the switch
+    turned off in an outage tells nobody "the grid is back" while the house runs on the battery (the /code-review of
+    HAS-525). A message not told holds back those behind it. Known and left (the same review): the start waits for a
+    whole pass of the plugs, so a pass cut off by its bound every time would tell nothing - a Gen1 read and a command
+    fit in 24 s of the 28.
+  - `SheddingMessageWatch` - every 15 s (40 s after the start), bounded at 14 s, each message cut off after 6 s and
+    swallowed (two fit the bound). **Only what the broker confirmed is told**: held in memory at once, its row of
+    `load_shedding_message` (V24, insert only, the names one a line) stored after, a row the database does not take tried
+    again with every pass. Nothing before the messages of the latest episode were read after a start
+    (`findOfLatestEpisode`): a restart during the episode repeats nothing; after the end, an end not told is told if the
+    episode (`load_shedding.ended_at`, or now while its row is not stored) ended within `LATE_AFTER` (1 h) - later the
+    house was down and the household knows. A new episode while the end of the last was not told drops it (an INFO).
+  - The end is seen by this watch up to 15 s after the load shedding watch, so `occurredAt` of `over` is that time; of
+    `started` the start of the episode; of `running` the pass.
+  - Proven by a real outage only (owner rule): the three messages seen on it.
 - **The planned outages of Tauron** (HAS-337, package `tauron`) - what is easy to break:
   - **The API** (the one of the Home Assistant integration Eales/tauron-dystrybucja, checked 2026-11-03): `cities?partName=`,
     `streets?partName=&ownerGAID=<the GAID of the town>` (not its OwnerGAID - that answers an empty list), `outages/address`

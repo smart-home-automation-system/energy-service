@@ -6,6 +6,7 @@ import cloud.cholewa.energy.database.SheddingPlugCommandRepository;
 import cloud.cholewa.energy.database.SheddingPlugEntity;
 import cloud.cholewa.energy.database.SheddingPlugRepository;
 import cloud.cholewa.energy.shedding.LoadSheddingWatch;
+import cloud.cholewa.energy.shedding.Shedding;
 import cloud.cholewa.energy.solax.FailureLog;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,6 +25,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 //Cuts and gives back the plugs of the load shedding (HAS-524): every 30 s, after the watch of the load shedding, the
 //plugs of the manifest at once, each its own calls and its own failure; PlugRules decides. Nothing before the load
@@ -51,7 +53,8 @@ public class SheddingPlugWatch {
     private final Map<String, SheddingPlugEntity> unsaved = new ConcurrentHashMap<>();
     private final ConcurrentLinkedDeque<SheddingPlugCommandEntity> unsavedCommands = new ConcurrentLinkedDeque<>();
     private final Map<String, FailureLog> failures = new ConcurrentHashMap<>();
-
+    private final AtomicReference<LocalDateTime> decidedSince = new AtomicReference<>();
+    private final Map<String, LocalDateTime> restored = new ConcurrentHashMap<>();
 
     public record PlugView(SheddingPlug plug, PlugHeld held) {
     }
@@ -66,14 +69,34 @@ public class SheddingPlugWatch {
             .toList());
     }
 
+    //the start of the episode the last whole pass decided every plug in while the load shedding was on (HAS-525: the
+    //start is told once the plugs were decided) - empty before such a pass
+    public Optional<LocalDateTime> decidedSince() {
+        return Optional.ofNullable(decidedSince.get());
+    }
+
+    //the plugs switched on again by the end of an episode since then (HAS-525), in the order of the manifest - in memory,
+    //so a restart forgets them
+    public List<String> restoredSince(final LocalDateTime since) {
+        return properties.plugs().stream()
+            .map(SheddingPlug::name)
+            .filter(name -> Optional.ofNullable(restored.get(name)).filter(at -> !at.isBefore(since)).isPresent())
+            .toList();
+    }
+
     @Scheduled(initialDelayString = "PT30S", fixedDelayString = "PT30S")
     Mono<Void> watch() {
         return ScheduledPass.bounded("Load shedding plugs", LIMIT, () -> Mono.justOrEmpty(loadSheddingWatch.current())
             .filterWhen(shedding -> load())
-            .flatMap(shedding -> Flux.fromIterable(properties.plugs())
-                .flatMap(plug -> handle(plug, shedding.active()))
-                .then())
+            .flatMap(this::handleAll)
             .then(Mono.defer(this::store)));
+    }
+
+    //every plug of the manifest at once; the pass decided the episode once all of them are through
+    private Mono<Void> handleAll(final Shedding shedding) {
+        return Flux.fromIterable(properties.plugs())
+            .flatMap(plug -> handle(plug, shedding.active()))
+            .then(Mono.fromRunnable(() -> decided(shedding)));
     }
 
     //the stored states, once after a start; a plug without a row is none, a row of a plug no longer in the manifest left
@@ -93,6 +116,12 @@ public class SheddingPlugWatch {
                     failure.toString());
                 return false;
             }));
+    }
+
+    private void decided(final Shedding shedding) {
+        if (shedding.active()) {
+            decidedSince.set(shedding.since());
+        }
     }
 
     private void restore(final SheddingPlugEntity row) {
@@ -156,6 +185,9 @@ public class SheddingPlugWatch {
     //held at once; a new state is a row to store - the newest row of a plug replaces one not stored yet
     private void hold(final SheddingPlug plug, final PlugHeld next) {
         final PlugHeld before = held.put(plug.name(), next);
+        if (before != null && before.state().ours() && next.state() == PlugState.NONE) {
+            restored.put(plug.name(), next.since());
+        }
         if (before == null ? next.state() != PlugState.NONE : before.state() != next.state()) {
             log.info("The plug {} of the load shedding: {}", plug.name(), next.state().wire());
             unsaved.put(plug.name(), new SheddingPlugEntity(plug.name(), next.state().wire(), next.since()));
