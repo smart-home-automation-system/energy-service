@@ -81,6 +81,10 @@ planned outage of Tauron.
   draw stayed low (the end of their work); after it every plug the service cut is switched back on - a plug off at the
   start, or switched by hand meanwhile, is left. Their states in `shedding_plug` (a restart during an outage still gives
   back what it cut), every command in `shedding_plug_command`, all of it in `GET /shedding`;
+- **the household told of the load shedding** (HAS-525): the start once the plugs were first decided (the plugs cut), the
+  loads still at work (each plug once an episode) and the end once the plugs were given back or 5 minutes after it (the
+  plugs switched on again) - the household category, worded by notification-service, the subject the SOLAX; an end by the
+  switch with the grid still lost is not told; what was told in `load_shedding_message`, so a restart repeats nothing;
 - **the grid frequency off its band** (HAS-503): the grid meter outside 49.8 - 50.2 Hz for 2 minutes is an alert on
   Discord naming the likely cause - a generator of Tauron during its outage going on now - with a reminder every hour and
   an info when it is back; the inverters do not connect to such a grid, so the automatic charge waits;
@@ -396,3 +400,5 @@ services needs `GRANT USAGE, CREATE ON SCHEMA public` before the first start, or
 - `V23` (HAS-524) `shedding_plug`: one row a plug of the load shedding by its name - its state (`none`, `off before`,
   `waiting`, `cutting`, `cut`, `by hand`) and since when, written as an upsert; `shedding_plug_command` - every command
   (`off`, `on`) with its outcome (`taken`, or `failed` with its cause), kept.
+- `V24` (HAS-525) `load_shedding_message`: one row a message told to the household - the episode (`episode_started_at`),
+  the event (`started`, `running`, `over`), the plugs named and when it was told; kept.
