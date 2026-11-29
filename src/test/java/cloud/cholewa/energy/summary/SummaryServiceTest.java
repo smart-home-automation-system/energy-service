@@ -4,10 +4,10 @@ import cloud.cholewa.energy.api.model.BatteryReply;
 import cloud.cholewa.energy.api.model.FlowsReply;
 import cloud.cholewa.energy.api.model.HistoryReply;
 import cloud.cholewa.energy.api.model.InverterReply;
-import cloud.cholewa.energy.database.EnergyDayEntity;
-import cloud.cholewa.energy.database.EnergyDayRepository;
 import cloud.cholewa.energy.database.SourceAlertEntity;
 import cloud.cholewa.energy.database.SourceAlertRepository;
+import cloud.cholewa.energy.days.DaysService;
+import cloud.cholewa.energy.days.MonthBalance;
 import cloud.cholewa.energy.days.SettlementProperties;
 import cloud.cholewa.energy.error.EnergyException;
 import cloud.cholewa.energy.flows.FlowsService;
@@ -45,9 +45,9 @@ class SummaryServiceTest {
     private final BatteryService batteryService = mock(BatteryService.class);
     private final HistoryService historyService = mock(HistoryService.class);
     private final SourceAlertRepository sourceAlertRepository = mock(SourceAlertRepository.class);
-    private final EnergyDayRepository energyDayRepository = mock(EnergyDayRepository.class);
+    private final DaysService daysService = mock(DaysService.class);
     private final SummaryService service = new SummaryService(flowsService, inverterService, batteryService,
-        historyService, sourceAlertRepository, energyDayRepository, new SettlementProperties(new BigDecimal("0.7"), 9));
+        historyService, sourceAlertRepository, daysService, new SettlementProperties(new BigDecimal("0.7"), 9, null));
 
     private static BigDecimal bd(final String value) {
         return new BigDecimal(value);
@@ -70,9 +70,11 @@ class SummaryServiceTest {
         return new SourceAlertEntity(1L, source, "silent", from, from, to, null);
     }
 
-    private static EnergyDayEntity closed(final int day, final Double imported, final Double exported) {
-        return new EnergyDayEntity(LocalDate.of(2026, 11, day), null, null, null, imported, exported, null, null, null,
-            null, null, null, null, null, null);
+    //the month of the settlement with its closed days, what the storage covered, what was bought and what is left
+    private static MonthBalance balance(final int month, final int days, final String imported, final String exported,
+                                        final String stored) {
+        return new MonthBalance(YearMonth.of(2026, month), days, bd(imported), bd(exported), bd(imported), bd("0.00"),
+            bd(stored));
     }
 
     @BeforeEach
@@ -86,8 +88,8 @@ class SummaryServiceTest {
         when(historyService.history("pv-power", MIDNIGHT, NOW)).thenReturn(Mono.just(new HistoryReply("pv-power",
             MIDNIGHT, NOW, 300, List.of(point(11, 0, "3000"), point(12, 0, "4800"), point(12, 5, "5000")))));
         when(sourceAlertRepository.findOverlapping("silent", MIDNIGHT, NOW)).thenReturn(Flux.empty());
-        when(energyDayRepository.findByDayBetweenOrderByDay(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 2)))
-            .thenReturn(Flux.just(closed(1, 20.0, 7.0), closed(2, 14.9, null)));
+        when(daysService.balance(LocalDate.of(2026, 11, 3), bd("6.1"), bd("3.3")))
+            .thenReturn(Mono.just(balance(11, 2, "41.00", "10.30", "537.21")));
     }
 
     @Test
@@ -99,8 +101,8 @@ class SummaryServiceTest {
                 assertThat(summary.production()).isEqualByComparingTo("18.4");
                 assertThat(summary.soc()).isEqualByComparingTo("64");
                 assertThat(summary.peak()).isEqualTo(new DaySummary.Peak(LocalTime.NOON, bd("4900.00")));
-                assertThat(summary.month()).isEqualTo(new DaySummary.Month(YearMonth.of(2026, 11), bd("41.0"),
-                    bd("10.3"), bd("0.7"), true));
+                assertThat(summary.month()).isEqualTo(new DaySummary.Month(YearMonth.of(2026, 11), bd("41.00"),
+                    bd("10.30"), bd("0.7"), true, bd("41.00"), bd("0.00"), bd("537.21")));
                 assertThat(summary.solaxSilent()).isFalse();
                 assertThat(summary.meterSilent()).isFalse();
             })
@@ -128,14 +130,29 @@ class SummaryServiceTest {
     void should_leave_today_out_of_the_month_while_the_meter_was_silent_for_most_of_the_day() {
         when(sourceAlertRepository.findOverlapping("silent", MIDNIGHT, NOW)).thenReturn(Flux.just(
             silent("meter", MIDNIGHT.minusHours(2), NOW.withHour(11)), silent("solax", NOW.withHour(20), null)));
+        when(daysService.balance(LocalDate.of(2026, 11, 3), BigDecimal.ZERO, BigDecimal.ZERO))
+            .thenReturn(Mono.just(balance(11, 2, "34.90", "7.00", "541.00")));
 
         service.summary(NOW).as(StepVerifier::create)
             .assertNext(summary -> {
                 assertThat(summary.meterSilent()).isTrue();
                 assertThat(summary.solaxSilent()).isFalse();
-                assertThat(summary.month()).isEqualTo(new DaySummary.Month(YearMonth.of(2026, 11), bd("34.9"),
-                    bd("7.0"), bd("0.7"), false));
+                assertThat(summary.month()).isEqualTo(new DaySummary.Month(YearMonth.of(2026, 11), bd("34.90"),
+                    bd("7.00"), bd("0.7"), false, bd("34.90"), bd("0.00"), bd("541.00")));
             })
+            .verifyComplete();
+    }
+
+    //a month without a closed day whose today does not count is not known
+    @Test
+    void should_not_know_a_month_without_a_closed_day_while_today_does_not_count() {
+        when(sourceAlertRepository.findOverlapping("silent", MIDNIGHT, NOW)).thenReturn(Flux.just(
+            silent("meter", MIDNIGHT.minusHours(2), NOW.withHour(20))));
+        when(daysService.balance(LocalDate.of(2026, 11, 3), BigDecimal.ZERO, BigDecimal.ZERO))
+            .thenReturn(Mono.just(balance(11, 0, "0.00", "0.00", "571.00")));
+
+        service.summary(NOW).as(StepVerifier::create)
+            .assertNext(summary -> assertThat(summary.month()).isNull())
             .verifyComplete();
     }
 
@@ -147,7 +164,7 @@ class SummaryServiceTest {
         service.summary(NOW).as(StepVerifier::create).verifyError(IllegalStateException.class);
     }
 
-    //on the first of a month only today counts - the closed days are not asked for
+    //on the first of a month only today is in the month
     @Test
     void should_count_only_today_on_the_first_of_a_month() {
         final LocalDateTime first = LocalDateTime.of(2026, 12, 1, 21, 30);
@@ -155,10 +172,12 @@ class SummaryServiceTest {
         when(historyService.history("pv-power", start, first)).thenReturn(Mono.just(new HistoryReply("pv-power",
             start, first, 300, List.of())));
         when(sourceAlertRepository.findOverlapping("silent", start, first)).thenReturn(Flux.empty());
+        when(daysService.balance(LocalDate.of(2026, 12, 1), bd("6.1"), bd("3.3")))
+            .thenReturn(Mono.just(balance(12, 0, "6.10", "3.30", "100.00")));
 
         service.summary(first).as(StepVerifier::create)
             .assertNext(summary -> assertThat(summary.month()).isEqualTo(new DaySummary.Month(YearMonth.of(2026, 12),
-                bd("6.1"), bd("3.3"), bd("0.7"), true)))
+                bd("6.10"), bd("3.30"), bd("0.7"), true, bd("6.10"), bd("0.00"), bd("100.00"))))
             .verifyComplete();
     }
 

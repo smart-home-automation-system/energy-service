@@ -12,6 +12,8 @@ import org.springframework.core.env.StandardEnvironment;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.YearMonth;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -61,6 +63,29 @@ class RetentionPropertiesTest {
                 assertThat(settlement.ratio()).isEqualByComparingTo(new BigDecimal("0.7"));
                 assertThat(settlement.periodStart()).isEqualTo(9);
             });
+    }
+
+    //HAS-562: the storage of the October 2026 invoice of Tauron - 571 kWh, the credit left of August, September, October
+    @Test
+    void should_open_the_settlement_with_the_storage_of_the_october_invoice() {
+        contextRunner
+            .withPropertyValues("spring.profiles.active=home")
+            .run(context -> assertThat(context.getBean(SettlementProperties.class).opening()).isEqualTo(
+                new SettlementProperties.Opening(YearMonth.of(2026, 10), List.of(
+                    new SettlementProperties.Lot(YearMonth.of(2026, 8), new BigDecimal("188")),
+                    new SettlementProperties.Lot(YearMonth.of(2026, 9), new BigDecimal("290")),
+                    new SettlementProperties.Lot(YearMonth.of(2026, 10), new BigDecimal("93"))))));
+    }
+
+    //a lot after as-of, one that lapsed before it (twelve months or more), a month twice, an empty lot, no as-of
+    @ParameterizedTest
+    @ValueSource(strings = {"energy.settlement.opening.lots[0].month=2026-11",
+        "energy.settlement.opening.lots[0].month=2025-10", "energy.settlement.opening.lots[0].month=2026-09",
+        "energy.settlement.opening.lots[0].kwh=0", "energy.settlement.opening.as-of="})
+    void should_not_start_with_an_opening_that_is_not_a_storage(final String opening) {
+        contextRunner
+            .withPropertyValues("spring.profiles.active=home", opening)
+            .run(context -> assertThat(context).hasFailed());
     }
 
     @ParameterizedTest

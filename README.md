@@ -95,8 +95,9 @@ planned outage of Tauron.
   the charge (which skips its outage and is never tried again);
 - **the daily energy summary** (HAS-339): at 21:30 of the house one info on Discord - the production of each inverter and
   the hour with the most of it, the house load and its self-consumption, the grid imported and exported, the battery
-  charged, discharged and its SOC now, and the month so far (the export credited at the ratio of the agreement less the
-  import, in kWh); a value not known is said so, and a source silent for most of the day is said instead of its numbers.
+  charged, discharged and its SOC now, and the month so far as the settlement counts it (the export credited at the
+  ratio of the agreement, what the storage covered of the import, what was bought and what the storage still holds, in
+  kWh - HAS-562); a value not known is said so, and a source silent for most of the day is said instead of its numbers.
 - **the irradiance forecast of the panels** (HAS-371, the first step of the production forecast of HAS-370): every hour
   the seven-day hourly forecast of [Open-Meteo](https://open-meteo.com) (no key, non-commercial use) for each plane of
   panels - the irradiance on the plane, on the ground, the cloud cover, the temperature and the snowfall - stored in
@@ -217,7 +218,14 @@ MQTT firmware, tcp/8899 is closed - there is no local path):
 - **The settlement** (`/months`): net-metering, the Polish "system opustów", never money - an exported kWh credited at
   `energy.settlement.ratio` (0.7), the credit of a month usable in it and the eleven after, the imports drawn from the
   oldest credit first, the rest bought; by whole months from the first closed day - the house's estimate, not the
-  invoice. The billing year starts in `energy.settlement.period-start` (September).
+  invoice. The billing year starts in `energy.settlement.period-start` (September). **The opening balance**
+  (`energy.settlement.opening`, HAS-562): the storage an invoice of Tauron states - the last month that invoice settled
+  (`as-of`) and the credit left of each month (`lots`, kWh). The months after `as-of` are settled from it, on the side
+  of the 3EM and of the eLicznik alike; the month `as-of` answers only `stored`, the months before it no settlement.
+  Set from the invoices of 2026: 571 kWh on 2026-10-31 (188 of August, 290 of September, 93 of October). After a later
+  invoice the storage it states may be compared with `stored` of its month - and taken as the new opening when the two
+  drift apart (Tauron balances by the hour and rounds to whole kWh). A new opening hides the settlement of the months
+  up to its `as-of` - they answer no `credited`, `drawn` or `bought` any more.
 - **The retention**: every night at 03:20 the readings older than `energy.history.retention` (730 days) are deleted in
   batches of 5000, never the latest row of a table or an inverter; the days are kept forever. The forecast of
   `pv_forecast` is kept 60 days; its calibrated days (`pv_forecast_day`) forever.
@@ -280,7 +288,9 @@ range seen once it is back inside the band for `back-after` (PT5M); kept in `sou
   (`https://globalapi.solarmanpv.com`), `interval` (PT5M, 1 - 60 min), `stale-after` (PT15M, 5 - 60 min). The serial
   of the inverter is the registry's (`serialNumber` of the inverter binding, brand `sofar`).
 - **The history and the days** (HAS-331): `energy.history.retention` (730d; a bare number is days, 31 - 3650 days),
-  `energy.settlement.ratio` (0.7, above 0 to 1) and `energy.settlement.period-start` (9, 1 - 12).
+  `energy.settlement.ratio` (0.7, above 0 to 1) and `energy.settlement.period-start` (9, 1 - 12);
+  `energy.settlement.opening` (HAS-562, optional): `as-of` (a month, `"2026-10"`) and `lots` (`month`, `kwh` above 0 -
+  different months, none after `as-of`, none twelve months or more before it).
 - **The production watch** (HAS-333): `location-latitude` / `location-longitude` (the house, from the manifest - mandatory,
   the values of blinds-service and light-service), `internal.service.weather` (`http://localhost:6010` under `local`),
   `energy.production.silence` (PT15M, 5 min - 2 h), `illuminance-threshold` (20 000 lx), `min-power` (100 W),

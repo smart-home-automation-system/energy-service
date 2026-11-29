@@ -31,7 +31,13 @@ class DaysServiceTest {
     private final EnergyDayRepository repository = mock(EnergyDayRepository.class);
     private final ElicznikRepository elicznik = mock(ElicznikRepository.class);
     private final DaysService service = new DaysService(repository, elicznik,
-        new SettlementProperties(new BigDecimal("0.7"), 9));
+        new SettlementProperties(new BigDecimal("0.7"), 9, null));
+    //HAS-562: the storage of the October 2026 invoice of Tauron, 571 kWh
+    private final DaysService opened = new DaysService(repository, elicznik,
+        new SettlementProperties(new BigDecimal("0.7"), 9, new SettlementProperties.Opening(YearMonth.of(2026, 10),
+            List.of(new SettlementProperties.Lot(YearMonth.of(2026, 8), new BigDecimal("188")),
+                new SettlementProperties.Lot(YearMonth.of(2026, 9), new BigDecimal("290")),
+                new SettlementProperties.Lot(YearMonth.of(2026, 10), new BigDecimal("93"))))));
 
     @BeforeEach
     void noOperatorDays() {
@@ -147,6 +153,78 @@ class DaysServiceTest {
                 assertThat(month.days()).isZero();
                 assertThat(month.stored()).isEqualByComparingTo("0");
             }))
+            .verifyComplete();
+    }
+
+    //HAS-562: the days of October the service recorded are in the invoice already - October answers the storage of the
+    //invoice and no settlement, November draws from it; the operator side starts from the same storage
+    @Test
+    void should_settle_from_the_month_after_the_opening_balance() {
+        when(repository.findByDayLessThanEqualOrderByDay(LocalDate.of(2027, 8, 31))).thenReturn(Flux.just(
+            day(LocalDate.of(2026, 10, 27), 20.0, 1.0),
+            day(LocalDate.of(2026, 11, 1), 100.0, 10.0)));
+        when(elicznik.findDays(any(), any())).thenReturn(Flux.just(
+            new ElicznikRepository.DayEnergy(LocalDate.of(2026, 11, 3), new BigDecimal("50"), BigDecimal.ZERO)));
+
+        opened.months(2026).as(StepVerifier::create)
+            .assertNext(reply -> {
+                final MonthsReply.Month september = reply.months().getFirst();
+                assertThat(september.credited()).isNull();
+                assertThat(september.stored()).isNull();
+                final MonthsReply.Month october = reply.months().get(1);
+                assertThat(october.days()).isEqualTo(1);
+                assertThat(october.imported()).isEqualByComparingTo("20");
+                assertThat(october.credited()).isNull();
+                assertThat(october.drawn()).isNull();
+                assertThat(october.bought()).isNull();
+                assertThat(october.expired()).isNull();
+                assertThat(october.stored()).isEqualByComparingTo("571");
+                assertThat(october.elicznikBalance()).isNull();
+                final MonthsReply.Month november = reply.months().get(2);
+                assertThat(november.credited()).isEqualByComparingTo("7");
+                assertThat(november.drawn()).isEqualByComparingTo("100");
+                assertThat(november.bought()).isEqualByComparingTo("0");
+                assertThat(november.stored()).isEqualByComparingTo("478");
+                assertThat(november.elicznikImported()).isEqualByComparingTo("50");
+                assertThat(november.elicznikBalance()).isEqualByComparingTo("521");
+            })
+            .verifyComplete();
+    }
+
+    //HAS-562: the month of the daily summary - the closed days of every month before today and today itself
+    @Test
+    void should_balance_the_month_so_far_with_today() {
+        when(repository.findByDayLessThanEqualOrderByDay(LocalDate.of(2026, 11, 2))).thenReturn(Flux.just(
+            day(LocalDate.of(2026, 10, 27), 20.0, 1.0),
+            day(LocalDate.of(2026, 11, 1), 100.0, 10.0),
+            day(LocalDate.of(2026, 11, 2), 50.0, null)));
+
+        opened.balance(LocalDate.of(2026, 11, 3), new BigDecimal("6.1"), new BigDecimal("3.3")).as(StepVerifier::create)
+            .expectNext(new MonthBalance(YearMonth.of(2026, 11), 2, new BigDecimal("156.10"), new BigDecimal("13.30"),
+                new BigDecimal("156.10"), new BigDecimal("0.00"), new BigDecimal("424.21")))
+            .verifyComplete();
+    }
+
+    //without an opening the credit of the months before counts; on the first of a month only today is in the month
+    @Test
+    void should_balance_the_first_day_of_a_month_from_the_credit_of_the_months_before() {
+        when(repository.findByDayLessThanEqualOrderByDay(LocalDate.of(2026, 11, 30))).thenReturn(Flux.just(
+            day(LocalDate.of(2026, 11, 30), 0.0, 10.0)));
+
+        service.balance(LocalDate.of(2026, 12, 1), new BigDecimal("12"), BigDecimal.ZERO).as(StepVerifier::create)
+            .expectNext(new MonthBalance(YearMonth.of(2026, 12), 0, new BigDecimal("12.00"), new BigDecimal("0.00"),
+                new BigDecimal("7.00"), new BigDecimal("5.00"), new BigDecimal("0.00")))
+            .verifyComplete();
+    }
+
+    //a month the opening balance already holds is not settled a second time
+    @Test
+    void should_leave_the_settlement_out_of_a_month_the_opening_holds() {
+        when(repository.findByDayLessThanEqualOrderByDay(any())).thenReturn(Flux.empty());
+
+        opened.balance(LocalDate.of(2026, 10, 30), BigDecimal.ONE, BigDecimal.ZERO).as(StepVerifier::create)
+            .expectNext(new MonthBalance(YearMonth.of(2026, 10), 0, new BigDecimal("1.00"), new BigDecimal("0.00"),
+                null, null, null))
             .verifyComplete();
     }
 

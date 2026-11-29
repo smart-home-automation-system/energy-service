@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 //the net-metering month by month (HAS-331): an exported kWh credited at 0.7, the credit usable in its month and the
 //eleven after, the imports drawing from the oldest credit first
@@ -81,5 +82,61 @@ class SettlementTest {
         assertThat(settled.getLast().month()).isEqualTo(YearMonth.of(2027, 6));
         assertThat(settled.getLast().expired()).isEqualByComparingTo("20");
         assertThat(settled.getLast().stored()).isEqualByComparingTo("70");
+    }
+
+    //HAS-562, the invoices of Tauron of 2026: 869 kWh in the storage at the end of August, then September (197 in, 414
+    //out) left 962 kWh and October (484 in, 133 out) 571 kWh - Tauron rounds a credit to whole kWh, the service to 0.01
+    @Test
+    void should_follow_the_invoices_of_tauron_from_an_opening_balance() {
+        final List<Settlement.MonthSettlement> settled = Settlement.settle(List.of(
+                month(2026, 9, "197", "414"),
+                month(2026, 10, "484", "133")), RATIO,
+            List.of(new SettlementProperties.Lot(YearMonth.of(2026, 8), new BigDecimal("869"))));
+
+        assertThat(settled.get(0).drawn()).isEqualByComparingTo("197");
+        assertThat(settled.get(0).bought()).isEqualByComparingTo("0");
+        assertThat(settled.get(0).stored()).isCloseTo(new BigDecimal("962"), within(BigDecimal.ONE));
+        assertThat(settled.get(1).drawn()).isEqualByComparingTo("484");
+        assertThat(settled.get(1).stored()).isCloseTo(new BigDecimal("571"), within(BigDecimal.ONE));
+    }
+
+    //the lots of the opening are drawn the oldest first, in whatever order they are given, before the credit of the
+    //month itself; what they do not cover is bought
+    @Test
+    void should_draw_the_oldest_lot_of_the_opening_first_and_buy_the_rest() {
+        final List<SettlementProperties.Lot> opening = List.of(
+            new SettlementProperties.Lot(YearMonth.of(2026, 10), new BigDecimal("93")),
+            new SettlementProperties.Lot(YearMonth.of(2026, 8), new BigDecimal("188")),
+            new SettlementProperties.Lot(YearMonth.of(2026, 9), new BigDecimal("290")));
+
+        final List<Settlement.MonthSettlement> drawn = Settlement.settle(List.of(month(2026, 11, "200", "10")), RATIO,
+            opening);
+        final List<Settlement.MonthSettlement> bought = Settlement.settle(List.of(month(2026, 11, "700", "10")), RATIO,
+            opening);
+
+        assertThat(drawn.getFirst()).isEqualTo(new Settlement.MonthSettlement(YearMonth.of(2026, 11),
+            new BigDecimal("7.00"), new BigDecimal("200.00"), new BigDecimal("0.00"), new BigDecimal("0.00"),
+            new BigDecimal("378.00")));
+        assertThat(bought.getFirst().drawn()).isEqualByComparingTo("578");
+        assertThat(bought.getFirst().bought()).isEqualByComparingTo("122");
+        assertThat(bought.getFirst().stored()).isEqualByComparingTo("0");
+    }
+
+    //a lot of the opening lapses by its own month: the credit of August 2026 at the start of August 2027
+    @Test
+    void should_let_a_lot_of_the_opening_expire_twelve_months_after_its_month() {
+        final List<Settlement.MonthEnergy> months = new ArrayList<>();
+        for (YearMonth month = YearMonth.of(2026, 11); !month.isAfter(YearMonth.of(2027, 8)); month = month.plusMonths(1)) {
+            months.add(new Settlement.MonthEnergy(month, BigDecimal.ZERO, BigDecimal.ZERO));
+        }
+
+        final List<Settlement.MonthSettlement> settled = Settlement.settle(months, RATIO, List.of(
+            new SettlementProperties.Lot(YearMonth.of(2026, 8), new BigDecimal("188")),
+            new SettlementProperties.Lot(YearMonth.of(2026, 9), new BigDecimal("290"))));
+
+        assertThat(settled.get(8).month()).isEqualTo(YearMonth.of(2027, 7));
+        assertThat(settled.get(8).stored()).isEqualByComparingTo("478");
+        assertThat(settled.getLast().expired()).isEqualByComparingTo("188");
+        assertThat(settled.getLast().stored()).isEqualByComparingTo("290");
     }
 }
