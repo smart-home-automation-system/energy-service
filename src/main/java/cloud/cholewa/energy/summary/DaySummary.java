@@ -14,7 +14,8 @@ import java.util.Optional;
 //null is not known and is said so, never written as 0. solaxSilent / meterSilent - the source was silent for most of
 //the day so far (SummaryService): the values it gives are then said to have no readings instead of a number.
 //The month: the closed days of the month and today when its grid is known - credited is exported x the ratio of the
-//agreement, the balance credited less imported; the credit of earlier months is the dashboard's (GET /months)
+//agreement; what the storage covered of the imports, what was bought and what the storage holds come from the
+//settlement of GET /months (HAS-562), the credit of the earlier months and the opening balance in it
 public record DaySummary(
     LocalDateTime at,
     BigDecimal solax,
@@ -41,16 +42,14 @@ public record DaySummary(
     public record Peak(LocalTime hour, BigDecimal averageWatts) {
     }
 
-    //withToday - today is counted in the month; ratio - the share of an exported kWh credited
+    //withToday - today is counted in the month; ratio - the share of an exported kWh credited; drawn - what the storage
+    //covered of the imports, bought - what it did not, stored - what it still holds (HAS-562), each null while the
+    //settlement does not count the month
     public record Month(YearMonth month, BigDecimal imported, BigDecimal exported, BigDecimal ratio,
-                        boolean withToday) {
+                        boolean withToday, BigDecimal drawn, BigDecimal bought, BigDecimal stored) {
 
         BigDecimal credited() {
             return exported.multiply(ratio);
-        }
-
-        BigDecimal balance() {
-            return credited().subtract(imported);
         }
     }
 
@@ -94,7 +93,8 @@ public record DaySummary(
         final String name = month.month().getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH);
         return name + (month.withToday() ? " so far" : " up to yesterday") + ": credited " + kwh(month.credited())
             + " (" + month.ratio().stripTrailingZeros().toPlainString() + " x " + number(month.exported())
-            + " exported), imported " + kwh(month.imported()) + " - balance " + signed(month.balance()) + " kWh";
+            + " exported), imported " + kwh(month.imported()) + " - " + kwh(month.drawn()) + " from the storage, "
+            + kwh(month.bought()) + " bought; " + kwh(month.stored()) + " left in the storage";
     }
 
     private String meterValue(final BigDecimal value) {
@@ -112,11 +112,6 @@ public record DaySummary(
     //one decimal; "not known" for null
     static String number(final BigDecimal value) {
         return value == null ? NOT_KNOWN : value.setScale(1, RoundingMode.HALF_UP).toPlainString();
-    }
-
-    private static String signed(final BigDecimal value) {
-        final String number = number(value);
-        return value != null && value.signum() > 0 && !"0.0".equals(number) ? "+" + number : number;
     }
 
     private static String whole(final BigDecimal value) {

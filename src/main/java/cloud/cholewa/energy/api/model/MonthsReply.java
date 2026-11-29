@@ -15,6 +15,9 @@ import java.util.List;
 //  the credit did not cover; expired - the credit of a month twelve months back that lapsed; stored - the credit left at
 //  the end of the month, what may still be drawn back within its twelve months.
 //The settlement is the house's estimate by whole months, from the first day the service closed - not the invoice.
+//With an opening balance (energy.settlement.opening, HAS-562 - the storage an invoice of Tauron states) the months after
+//its month are settled from that storage; its month answers only "stored", what the invoice left, and the months before
+//it no settlement at all - credited, drawn, bought, expired and stored left out.
 //elicznikImported, elicznikExported, elicznikCredited, elicznikBalance (HAS-340) - the same from the days the eLicznik
 //portal of Tauron served (the meter of the operator): the sums of the month, its credit and the credit left at its end,
 //settled from the first month the portal was read; left out for a month without such a day

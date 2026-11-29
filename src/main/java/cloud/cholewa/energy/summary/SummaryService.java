@@ -4,10 +4,10 @@ import cloud.cholewa.energy.api.model.BatteryReply;
 import cloud.cholewa.energy.api.model.FlowsReply;
 import cloud.cholewa.energy.api.model.HistoryReply;
 import cloud.cholewa.energy.api.model.InverterReply;
-import cloud.cholewa.energy.database.EnergyDayEntity;
-import cloud.cholewa.energy.database.EnergyDayRepository;
 import cloud.cholewa.energy.database.SourceAlertEntity;
 import cloud.cholewa.energy.database.SourceAlertRepository;
+import cloud.cholewa.energy.days.DaysService;
+import cloud.cholewa.energy.days.MonthBalance;
 import cloud.cholewa.energy.days.SettlementProperties;
 import cloud.cholewa.energy.flows.FlowsService;
 import cloud.cholewa.energy.history.HistoryService;
@@ -25,15 +25,12 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 //The numbers of the daily energy summary (HAS-339) at a moment of the house:
@@ -44,7 +41,8 @@ import java.util.stream.Collectors;
 //  without a point above 0, or when the history cannot be read (a WARN - the rest of the summary stands);
 //- the silence of a source: its silent episodes of source_alert (the SOLAX dongle, the grid meter - HAS-332) cover more
 //  than half of the day so far;
-//- the month: the closed days of energy_day from its first day to yesterday, and today when its grid is known.
+//- the month: as the settlement counts it (DaysService.balance, HAS-562) - its closed days and today when its grid is
+//  known, what the storage covered of its imports, what was bought and what the storage still holds.
 //One query after the other - the pool has two connections. A database that fails fails the summary (the watch tries
 //again)
 @Slf4j
@@ -63,7 +61,7 @@ public class SummaryService {
     private final BatteryService batteryService;
     private final HistoryService historyService;
     private final SourceAlertRepository sourceAlertRepository;
-    private final EnergyDayRepository energyDayRepository;
+    private final DaysService daysService;
     private final SettlementProperties settlementProperties;
 
     private record Day(FlowsReply.Today today, BigDecimal solax, BigDecimal sofar, BigDecimal soc) {
@@ -74,12 +72,12 @@ public class SummaryService {
         return day()
             .zipWhen(day -> peak(midnight, now))
             .zipWhen(read -> silent(midnight, now))
-            .zipWhen(read -> closedDays(now.toLocalDate()))
+            .zipWhen(read -> month(now.toLocalDate(), read.getT1().getT1().today(), read.getT2()))
             .map(read -> {
                 final Day day = read.getT1().getT1().getT1();
                 final Optional<DaySummary.Peak> peak = read.getT1().getT1().getT2();
                 final Collection<String> silent = read.getT1().getT2();
-                return summary(now, day, peak.orElse(null), silent, read.getT2());
+                return summary(now, day, peak.orElse(null), silent, read.getT2().orElse(null));
             });
     }
 
@@ -166,37 +164,28 @@ public class SummaryService {
         return end.isAfter(start) ? HouseTimes.between(start, end) : Duration.ZERO;
     }
 
-    private Mono<List<EnergyDayEntity>> closedDays(final LocalDate today) {
-        return Mono.just(today)
-            .filter(day -> day.getDayOfMonth() > 1)
-            .flatMap(day -> energyDayRepository.findByDayBetweenOrderByDay(day.withDayOfMonth(1), day.minusDays(1))
-                .collectList())
-            .defaultIfEmpty(List.of());
+    //the month as the settlement counts it, with today when its grid is known and the meter was not silent for most of
+    //it; none for a month without a closed day whose today does not count
+    private Mono<Optional<DaySummary.Month>> month(final LocalDate day, final FlowsReply.Today today,
+                                                   final Collection<String> silent) {
+        final boolean withToday = !silent.contains(METER) && today.imported() != null && today.exported() != null;
+        return daysService.balance(day, withToday ? today.imported() : BigDecimal.ZERO,
+                withToday ? today.exported() : BigDecimal.ZERO)
+            .map(balance -> monthOf(balance, withToday));
+    }
+
+    private Optional<DaySummary.Month> monthOf(final MonthBalance balance, final boolean withToday) {
+        return Optional.of(balance)
+            .filter(counted -> counted.days() > 0 || withToday)
+            .map(counted -> new DaySummary.Month(counted.month(), counted.imported(), counted.exported(),
+                settlementProperties.ratio(), withToday, counted.drawn(), counted.bought(), counted.stored()));
     }
 
     private DaySummary summary(final LocalDateTime now, final Day day, final DaySummary.Peak peak,
-                               final Collection<String> silent, final List<EnergyDayEntity> closed) {
+                               final Collection<String> silent, final DaySummary.Month month) {
         final FlowsReply.Today today = day.today();
-        final boolean meterSilent = silent.contains(METER);
         return new DaySummary(now, day.solax(), day.sofar(), today.production(), peak, today.houseLoad(),
             today.selfConsumption(), today.imported(), today.exported(), today.charged(), today.discharged(),
-            day.soc(), month(now.toLocalDate(), today, closed, meterSilent), silent.contains(SOLAX), meterSilent);
-    }
-
-    //the month of the closed days with today when its grid is known and the meter was not silent for most of it
-    private DaySummary.Month month(final LocalDate day, final FlowsReply.Today today,
-                                   final List<EnergyDayEntity> closed, final boolean meterSilent) {
-        final boolean withToday = !meterSilent && today.imported() != null && today.exported() != null;
-        final BigDecimal imported = sum(closed, EnergyDayEntity::imported)
-            .add(withToday ? today.imported() : BigDecimal.ZERO);
-        final BigDecimal exported = sum(closed, EnergyDayEntity::exported)
-            .add(withToday ? today.exported() : BigDecimal.ZERO);
-        return closed.isEmpty() && !withToday ? null
-            : new DaySummary.Month(YearMonth.from(day), imported, exported, settlementProperties.ratio(), withToday);
-    }
-
-    private static BigDecimal sum(final List<EnergyDayEntity> days, final Function<EnergyDayEntity, Double> value) {
-        return days.stream().map(value).filter(Objects::nonNull).map(BigDecimal::valueOf)
-            .reduce(BigDecimal.ZERO, BigDecimal::add);
+            day.soc(), month, silent.contains(SOLAX), silent.contains(METER));
     }
 }

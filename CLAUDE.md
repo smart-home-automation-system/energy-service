@@ -350,6 +350,19 @@ household (HAS-525), and reviews them in IntelliJ.
     /code-review of HAS-331); an inverter not registered or the registry not known is an input not known, never an error.
   - `Settlement` - net-metering by whole months, FIFO of the credit (12 months), from the first closed day; the
     house's estimate, not the invoice. `period-start` 9 (owner, 2026-11-02: the installation started in September 2020).
+  - **The opening balance of the settlement** (HAS-562, `energy.settlement.opening`): without it the storage started
+    empty on the first closed day (2026-10-27) and November 2026 read 940 kWh bought of 947 imported, while Tauron held
+    571 kWh. The invoices of 2026 (read 2026-11-29): July - August left 869 kWh (the storage empty before), September
+    962, October **571 kWh - 188 of August, 290 of September, 93 of October**; Tauron draws the oldest lot first and
+    leaves the credit of the month itself whole, which is the FIFO of `Settlement` (`SettlementTest` follows the chain
+    869 - 962 - 571 within the rounding: Tauron credits whole kWh). `as-of` is the last month the invoice settled:
+    **only the months after it are settled** (`DaysService.settle` - the days of October the service recorded are in
+    the invoice, never counted twice), the lots held before the first of them and lapsing by their own month; the
+    month `as-of` answers `stored` alone, the months before it no settlement (the dashboard prints a field left out as
+    a dash). The eLicznik side starts from the same lots - its November 2026 lacks the first days the portal was not
+    read for, so its balance is a little high. Validated at the start (different months, none after `as-of`, none
+    lapsed by it). **After a later invoice**: compare its storage with `stored` of that month; to re-base, `as-of` its
+    month and the lots what is left of each month then. Money stays out (the overpayment of the account is not read).
   - `EnergyRetention` (03:20, bounded at 15 min): batches of 5000, never the latest row of a table / an inverter; the
     days kept forever. `RetentionPropertiesTest` pins the unit (days) and the bounds (31 - 3650 days).
   - **Rehearsed** (2026-11-02): the released 0.7.0 image applied V1-V7 on a throwaway PostgreSQL with SSL, a month of
@@ -765,8 +778,10 @@ household (HAS-525), and reviews them in IntelliJ.
     than half of the day so far is said instead of its numbers; the SOFAR is never `silent` (HAS-330), so it is only
     "not known" while stale.
   - **The month is the closed days plus today** when the grid of today is known and the meter was not silent - credited
-    = exported x `energy.settlement.ratio`, balance = credited - imported. The credit carried from earlier months is not in
-    it: the settlement with its FIFO is `GET /months`.
+    = exported x `energy.settlement.ratio`. Since HAS-562 the month comes from the settlement itself
+    (`DaysService.balance` - every closed day ever, one query, the opening balance in it): what the storage covered of
+    the imports, what was bought and what the storage still holds, in place of "balance = credited - imported"; a
+    month the opening balance holds says them "not known".
   - `DaySummary` (pure, pinned whole by `DaySummaryTest`) words it - English, one embed, a value not known "not known",
     never 0. **The text is approved by the owner on a real message** (the DoD): a change of the words is a change of the test.
   - `SummaryWatch` - a pass a minute, bounded at 50 s: due from `energy.summary.time` (a whole minute, `SummaryPropertiesTest`)

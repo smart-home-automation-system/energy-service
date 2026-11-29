@@ -58,56 +58,88 @@ public class DaysService {
             .filter(asked -> asked >= MIN_YEAR && asked < MAX_YEAR)
             .switchIfEmpty(Mono.error(() -> EnergyException.invalidRange(
                 "year must be within " + MIN_YEAR + " to " + (MAX_YEAR - 1))))
-            .flatMap(asked -> {
-                final YearMonth first = YearMonth.of(asked, settlementProperties.periodStart());
-                final YearMonth last = first.plusMonths(11);
-                return energyDayRepository.findByDayLessThanEqualOrderByDay(last.atEndOfMonth())
-                    .collectList()
-                    .zipWhen(days -> elicznikRepository.findDays(LocalDate.of(MIN_YEAR, Month.JANUARY, 1), last.atEndOfMonth())
-                        .collectList())
-                    .map(both -> reply(asked, first, last, both.getT1(), both.getT2()));
-            });
+            .flatMap(this::billingYear);
+    }
+
+    private Mono<MonthsReply> billingYear(final int year) {
+        final YearMonth first = YearMonth.of(year, settlementProperties.periodStart());
+        final YearMonth last = first.plusMonths(11);
+        return energyDayRepository.findByDayLessThanEqualOrderByDay(last.atEndOfMonth())
+            .collectList()
+            .zipWhen(days -> operatorDays(last))
+            .map(both -> reply(year, first, last, both.getT1(), both.getT2()));
+    }
+
+    private Mono<List<ElicznikRepository.DayEnergy>> operatorDays(final YearMonth last) {
+        return elicznikRepository.findDays(LocalDate.of(MIN_YEAR, Month.JANUARY, 1), last.atEndOfMonth()).collectList();
+    }
+
+    //The month of "day" as the settlement counts it so far (HAS-562), for the daily summary: every closed day up to the
+    //day before - the credit of a month depends on every month before it - with importedToday / exportedToday added to
+    //the month (0 when the day going on is not counted)
+    public Mono<MonthBalance> balance(final LocalDate day, final BigDecimal importedToday,
+                                      final BigDecimal exportedToday) {
+        return energyDayRepository.findByDayLessThanEqualOrderByDay(day.minusDays(1))
+            .collectList()
+            .map(days -> balance(YearMonth.from(day), days, importedToday, exportedToday));
+    }
+
+    private MonthBalance balance(final YearMonth month, final List<EnergyDayEntity> days,
+                                 final BigDecimal importedToday, final BigDecimal exportedToday) {
+        final Map<YearMonth, List<EnergyDayEntity>> byMonth = byMonth(days);
+        final List<EnergyDayEntity> ofMonth = byMonth.getOrDefault(month, List.of());
+        final BigDecimal imported = scaled(total(ofMonth, EnergyDayEntity::imported).add(importedToday));
+        final BigDecimal exported = scaled(total(ofMonth, EnergyDayEntity::exported).add(exportedToday));
+        final List<Settlement.MonthEnergy> energies = energies(firstMonth(days, month), month.minusMonths(1), byMonth);
+        energies.add(new Settlement.MonthEnergy(month, imported, exported));
+        final Optional<Settlement.MonthSettlement> settlement = Optional.ofNullable(settle(energies).get(month));
+        return new MonthBalance(month, ofMonth.size(), imported, exported,
+            settlement.map(Settlement.MonthSettlement::drawn).orElse(null),
+            settlement.map(Settlement.MonthSettlement::bought).orElse(null),
+            settlement.map(Settlement.MonthSettlement::stored).orElse(null));
     }
 
     private MonthsReply reply(final int year, final YearMonth first, final YearMonth last,
                               final List<EnergyDayEntity> days, final List<ElicznikRepository.DayEnergy> operator) {
-        final Map<YearMonth, List<EnergyDayEntity>> byMonth = days.stream()
-            .collect(Collectors.groupingBy(day -> YearMonth.from(day.day())));
-        final YearMonth start = days.stream().findFirst().map(day -> YearMonth.from(day.day()))
-            .filter(firstDay -> firstDay.isBefore(first)).orElse(first);
-        final List<Settlement.MonthEnergy> energies = new ArrayList<>();
-        for (YearMonth month = start; !month.isAfter(last); month = month.plusMonths(1)) {
-            final List<EnergyDayEntity> ofMonth = byMonth.getOrDefault(month, List.of());
-            energies.add(new Settlement.MonthEnergy(month, total(ofMonth, EnergyDayEntity::imported),
-                total(ofMonth, EnergyDayEntity::exported)));
-        }
-        final Map<YearMonth, Settlement.MonthSettlement> settled = Settlement.settle(energies,
-                settlementProperties.ratio()).stream()
-            .collect(Collectors.toMap(Settlement.MonthSettlement::month, Function.identity()));
+        final Map<YearMonth, List<EnergyDayEntity>> byMonth = byMonth(days);
+        final Map<YearMonth, Settlement.MonthSettlement> settled = settle(energies(firstMonth(days, first), last,
+            byMonth));
         final Map<YearMonth, List<ElicznikRepository.DayEnergy>> operatorByMonth = operator.stream()
             .collect(Collectors.groupingBy(day -> YearMonth.from(day.day())));
         final Map<YearMonth, Settlement.MonthSettlement> operatorSettled = operatorSettlement(operator, operatorByMonth,
             last);
         final List<MonthsReply.Month> months = new ArrayList<>();
         for (YearMonth month = first; !month.isAfter(last); month = month.plusMonths(1)) {
-            final List<EnergyDayEntity> ofMonth = byMonth.getOrDefault(month, List.of());
-            final Settlement.MonthSettlement settlement = settled.get(month);
-            final List<ElicznikRepository.DayEnergy> ofOperator = operatorByMonth.getOrDefault(month, List.of());
-            final Optional<Settlement.MonthSettlement> byOperator = Optional.ofNullable(operatorSettled.get(month))
-                .filter(settledMonth -> !ofOperator.isEmpty());
-            months.add(new MonthsReply.Month(month, ofMonth.size(),
-                sumOrNull(ofMonth, EnergyDayEntity::production), sumOrNull(ofMonth, EnergyDayEntity::imported),
-                sumOrNull(ofMonth, EnergyDayEntity::exported), sumOrNull(ofMonth, EnergyDayEntity::houseLoad),
-                settlement.credited(), settlement.drawn(), settlement.bought(), settlement.expired(),
-                settlement.stored(),
-                byOperator.map(settledMonth -> operatorTotal(ofOperator, ElicznikRepository.DayEnergy::imported))
-                    .orElse(null),
-                byOperator.map(settledMonth -> operatorTotal(ofOperator, ElicznikRepository.DayEnergy::exported))
-                    .orElse(null),
-                byOperator.map(Settlement.MonthSettlement::credited).orElse(null),
-                byOperator.map(Settlement.MonthSettlement::stored).orElse(null)));
+            months.add(month(month, byMonth.getOrDefault(month, List.of()), settled.get(month),
+                operatorByMonth.getOrDefault(month, List.of()), operatorSettled.get(month)));
         }
         return new MonthsReply(year, first, last, settlementProperties.ratio(), months);
+    }
+
+    //A month of the answer: settlement, byOperator - null for a month that is not settled (HAS-562: the month of the
+    //opening balance and those before it), whose settlement is left out; the month of the opening answers the storage
+    //of the invoice - on the side of the operator only when the portal served a day of it
+    private MonthsReply.Month month(final YearMonth month, final List<EnergyDayEntity> ofMonth,
+                                    final Settlement.MonthSettlement settlement,
+                                    final List<ElicznikRepository.DayEnergy> ofOperator,
+                                    final Settlement.MonthSettlement byOperator) {
+        final Optional<Settlement.MonthSettlement> settled = Optional.ofNullable(settlement);
+        final Optional<List<ElicznikRepository.DayEnergy>> served = Optional.of(ofOperator)
+            .filter(ofPortal -> !ofPortal.isEmpty());
+        final Optional<Settlement.MonthSettlement> operatorSettled = served.map(ofPortal -> byOperator);
+        return new MonthsReply.Month(month, ofMonth.size(),
+            sumOrNull(ofMonth, EnergyDayEntity::production), sumOrNull(ofMonth, EnergyDayEntity::imported),
+            sumOrNull(ofMonth, EnergyDayEntity::exported), sumOrNull(ofMonth, EnergyDayEntity::houseLoad),
+            settled.map(Settlement.MonthSettlement::credited).orElse(null),
+            settled.map(Settlement.MonthSettlement::drawn).orElse(null),
+            settled.map(Settlement.MonthSettlement::bought).orElse(null),
+            settled.map(Settlement.MonthSettlement::expired).orElse(null),
+            settled.map(Settlement.MonthSettlement::stored).or(() -> openingStored(month)).orElse(null),
+            served.map(ofPortal -> operatorTotal(ofPortal, ElicznikRepository.DayEnergy::imported)).orElse(null),
+            served.map(ofPortal -> operatorTotal(ofPortal, ElicznikRepository.DayEnergy::exported)).orElse(null),
+            operatorSettled.map(Settlement.MonthSettlement::credited).orElse(null),
+            operatorSettled.map(Settlement.MonthSettlement::stored)
+                .or(() -> served.flatMap(ofPortal -> openingStored(month))).orElse(null));
     }
 
     //the side of the operator (HAS-340): the months from the first one the portal served a day of, without gaps, to "last"
@@ -124,8 +156,53 @@ public class DaysService {
                 operatorTotal(ofMonth, ElicznikRepository.DayEnergy::imported),
                 operatorTotal(ofMonth, ElicznikRepository.DayEnergy::exported)));
         }
-        return Settlement.settle(energies, settlementProperties.ratio()).stream()
+        return settle(energies);
+    }
+
+    //The settlement of the months given, in order and without gaps. With an opening balance (HAS-562) only the months
+    //after it are settled - the invoice it was read from settled the others, so they are not in the answer - and the
+    //credit that invoice left is held before the first of them
+    private Map<YearMonth, Settlement.MonthSettlement> settle(final List<Settlement.MonthEnergy> energies) {
+        final Optional<SettlementProperties.Opening> opening = settlementProperties.openingBalance();
+        final List<Settlement.MonthEnergy> counted = energies.stream()
+            .filter(energy -> opening.map(balance -> energy.month().isAfter(balance.asOf())).orElse(true))
+            .toList();
+        return Settlement.settle(counted, settlementProperties.ratio(),
+                opening.map(SettlementProperties.Opening::lots).orElse(List.of())).stream()
             .collect(Collectors.toMap(Settlement.MonthSettlement::month, Function.identity()));
+    }
+
+    //what the storage held at the end of the month of the opening balance - the only month it answers
+    private Optional<BigDecimal> openingStored(final YearMonth month) {
+        return settlementProperties.openingBalance()
+            .filter(opening -> opening.asOf().equals(month))
+            .map(opening -> scaled(opening.total()));
+    }
+
+    private static Map<YearMonth, List<EnergyDayEntity>> byMonth(final List<EnergyDayEntity> days) {
+        return days.stream().collect(Collectors.groupingBy(day -> YearMonth.from(day.day())));
+    }
+
+    //the month of the first closed day when it is before "first", else "first"
+    private static YearMonth firstMonth(final List<EnergyDayEntity> days, final YearMonth first) {
+        return days.stream().findFirst().map(day -> YearMonth.from(day.day()))
+            .filter(firstDay -> firstDay.isBefore(first)).orElse(first);
+    }
+
+    //the energy of every month of [from, to], none for a range that is empty
+    private static List<Settlement.MonthEnergy> energies(final YearMonth from, final YearMonth to,
+                                                         final Map<YearMonth, List<EnergyDayEntity>> byMonth) {
+        final List<Settlement.MonthEnergy> energies = new ArrayList<>();
+        for (YearMonth month = from; !month.isAfter(to); month = month.plusMonths(1)) {
+            final List<EnergyDayEntity> ofMonth = byMonth.getOrDefault(month, List.of());
+            energies.add(new Settlement.MonthEnergy(month, total(ofMonth, EnergyDayEntity::imported),
+                total(ofMonth, EnergyDayEntity::exported)));
+        }
+        return energies;
+    }
+
+    private static BigDecimal scaled(final BigDecimal value) {
+        return value.setScale(2, RoundingMode.HALF_UP);
     }
 
     private static BigDecimal operatorTotal(final List<ElicznikRepository.DayEnergy> days,

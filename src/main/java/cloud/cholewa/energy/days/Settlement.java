@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.time.YearMonth;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
 
@@ -13,7 +14,8 @@ import java.util.List;
 //back in that month and the eleven after it, then it expires; what a month imports is drawn from the oldest credit first,
 //and what the credit does not cover is bought. A model by whole months - Tauron settles by its own periods, so the numbers
 //are the house's estimate, not the invoice. Only the months the service recorded count: before its first closed day there
-//is no credit
+//is no credit - unless an invoice of Tauron gave an opening balance (HAS-562): then the months after that invoice
+//count, and the credit it left is held before the first of them
 final class Settlement {
 
     static final int MONTHS_VALID = 12;
@@ -44,7 +46,17 @@ final class Settlement {
 
     //the months in order, without gaps
     static List<MonthSettlement> settle(final List<MonthEnergy> months, final BigDecimal ratio) {
+        return settle(months, ratio, List.of());
+    }
+
+    //the months in order, without gaps, all after the opening balance (HAS-562); opening - the credit held before the
+    //first of them, a lot a month, which lapses by its own month as any other
+    static List<MonthSettlement> settle(final List<MonthEnergy> months, final BigDecimal ratio,
+                                        final List<SettlementProperties.Lot> opening) {
         final Deque<Lot> lots = new ArrayDeque<>();
+        opening.stream()
+            .sorted(Comparator.comparing(SettlementProperties.Lot::month))
+            .forEach(lot -> lots.addLast(new Lot(lot.month(), lot.kwh())));
         final List<MonthSettlement> settled = new ArrayList<>();
         for (final MonthEnergy month : months) {
             BigDecimal expired = BigDecimal.ZERO;

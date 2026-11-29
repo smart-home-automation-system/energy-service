@@ -196,9 +196,21 @@ energy:
     retention: 730d
   # the net-metering with Tauron (HAS-331), in kWh: an exported kWh credited at the ratio of the agreement (0.7, owner
   # 2026-10-23); the billing year starts in period-start (9 - the installation started in September 2020, owner 2026-11-02)
+  # opening (HAS-562) - the storage the invoice of Tauron for as-of states, the credit left of each month in kWh; the
+  # months after as-of are settled by the service. From the invoices of 2026 (read 2026-11-29): 571 kWh on 2026-10-31.
+  # After a later invoice: as-of its month, the lots what is left of each month then (the oldest is drawn first)
   settlement:
     ratio: 0.7
     period-start: 9
+    opening:
+      as-of: "2026-10"
+      lots:
+        - month: "2026-08"
+          kwh: 188
+        - month: "2026-09"
+          kwh: 290
+        - month: "2026-10"
+          kwh: 93
   # the inverter that does not produce in the sun (HAS-333): the sun above the horizon and the illuminance of the weather
   # station at illuminance-threshold lx or above for silence, the PV of an inverter below min-power W - an alert, a
   # reminder every reminder-every; a bare duration is minutes. Tuned with the owner on real days
