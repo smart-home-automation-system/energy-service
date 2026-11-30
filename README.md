@@ -88,7 +88,8 @@ planned outage of Tauron.
 - **the oven during the load shedding** (HAS-563): the oven has no plug - it is read from the Electrolux Group Developer
   API once a minute while the load shedding lasts (`working`, `idle` or `unknown`, in `GET /shedding`) and **never
   stopped**; the rotating tokens of the cloud stored in `electrolux_token` before they are used (a restart keeps them), a
-  refused token one alert on Discord;
+  refused token one alert on Discord; since HAS-564 a working oven is one more load at work of the household message
+  (`OVEN`), once an episode - with the start when it works then, never for `idle` or `unknown`;
 - **the grid frequency off its band** (HAS-503): the grid meter outside 49.8 - 50.2 Hz for 2 minutes is an alert on
   Discord naming the likely cause - a generator of Tauron during its outage going on now - with a reminder every hour and
   an info when it is back; the inverters do not connect to such a grid, so the automatic charge waits;

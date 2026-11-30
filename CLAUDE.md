@@ -16,7 +16,8 @@ summary (HAS-339), the irradiance forecast (HAS-371) and its judgement and calib
 eLicznik portal (HAS-340), the battery reserve (HAS-494), the grid frequency alert (HAS-503), the history of the voltage, the current and the
 frequency (HAS-506), the outages seen after the fact (HAS-505), the settings of the SOLAX read from its dongle
 (HAS-518), the battery below its reserve (HAS-495), the state of the load shedding (HAS-523), its plugs (HAS-524), its messages to the
-household (HAS-525) and the oven read from the Electrolux cloud (HAS-563), and reviews them in IntelliJ.
+household (HAS-525), the oven read from the Electrolux cloud (HAS-563) and told to the household (HAS-564), and reviews
+them in IntelliJ.
 
 ## Role in the system
 
@@ -44,7 +45,8 @@ household (HAS-525) and the oven read from the Electrolux cloud (HAS-563), and r
   street of the house and their reminders by SMS; the daily energy summary (HAS-339), an info at 21:30; the grid
   frequency off its band (HAS-503), Discord only; a battery reserve the inverter does not hold (HAS-518) and the battery below its
   reserve (HAS-495), Discord only. In the `household` category (HAS-525, JSON `HouseholdNotification`, worded by
-  notification-service >= 0.16.0): the load shedding started, the loads still at work and the load shedding over.
+  notification-service >= 0.16.0): the load shedding started, the loads still at work (the oven among them since HAS-564) and the load
+  shedding over.
 - Uses libraries: `cholewa-commons` 2.0.0 since HAS-494 (Boot 4.2.0, `spring-boot-starter-rabbitmq`; 1.14.0 since HAS-340) (the pooled `ConnectionFactory`, the required
   properties, the scheduler pool and `ScheduledPass`, the error contract, `NotificationConnection` and the
   `...Sms` methods of `NotificationPublisher` - HAS-334), `smart-home-sdk` 1.27.0 since HAS-523 (a no-op bump - the household events of the load shedding are published from HAS-525; the registry is read by
@@ -720,6 +722,18 @@ household (HAS-525) and the oven read from the Electrolux cloud (HAS-563), and r
   - The end is seen by this watch up to 15 s after the load shedding watch, so `occurredAt` of `over` is that time; of
     `started` the start of the episode; of `running` the pass.
   - Proven by a real outage only (owner rule): the three messages seen on it.
+  - **The oven** (HAS-564): one more load of **running**, named `OVEN` (`MessageRules.OVEN`, as the plugs are named by
+    the manifest), from `OvenWatch.current()` - the reading of the episode going on, so an hours-old `working` never
+    counts in a new one. Told once an episode, the first time it is read `working`: working at the start, it goes into
+    the running message right after the start (never into the start itself, which names the plugs cut) - **the start
+    waits for the first reading of the oven in the episode** (any state, `unknown` included), at most
+    `MessageRules.OVEN_WAIT` (2 min) from the start of the episode: the oven is read once a minute and the plugs every
+    30 s, so without the wait a working oven would be a second running message (a second SMS) a minute later. The
+    price is the start told up to a minute later than before (two at most, a 429 or a cloud that does not answer). Never before
+    the start, never after the end (`after` reads no oven); `idle`, `unknown` and not read tell nothing. Stored in
+    `load_shedding_message` like a plug (`ToldEpisode.running`), so a restart repeats nothing. It counts within the 20
+    names - beyond them it waits for the next pass. notification-service words it as it words a plug (`Wciąż pracuje:
+    OVEN ...`) and needs no change; the recipients are those of HAS-525. Proven by a real outage only.
 - **The oven during the load shedding** (HAS-563, epic HAS-520, package `shedding.oven`; explored in HAS-528) - what is
   easy to break:
   - **The owner's decision (2026-11-30)**: the Electrolux EOB8S39WZ (3.5 kW) has no plug and none will be fitted; it is

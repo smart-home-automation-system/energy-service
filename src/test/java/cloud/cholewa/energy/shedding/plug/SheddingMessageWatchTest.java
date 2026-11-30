@@ -11,6 +11,8 @@ import cloud.cholewa.energy.registry.Inverter;
 import cloud.cholewa.energy.registry.InverterRegistry;
 import cloud.cholewa.energy.shedding.LoadSheddingWatch;
 import cloud.cholewa.energy.shedding.Shedding;
+import cloud.cholewa.energy.shedding.oven.OvenReading;
+import cloud.cholewa.energy.shedding.oven.OvenWatch;
 import cloud.cholewa.energy.solax.SolaxSamples;
 import cloud.cholewa.home.model.InverterBrand;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,8 +63,9 @@ class SheddingMessageWatchTest {
     private final GridOutageService gridOutageService = mock(GridOutageService.class);
     private final NotificationPublisher publisher = mock(NotificationPublisher.class);
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
-    private final SheddingMessageWatch watch = new SheddingMessageWatch(loadSheddingWatch, plugWatch, registry,
-        repository, episodes, gridOutageService, publisher, jsonMapper, clock);
+    private final OvenWatch ovenWatch = mock(OvenWatch.class);
+    private final SheddingMessageWatch watch = new SheddingMessageWatch(loadSheddingWatch, plugWatch, ovenWatch,
+        registry, repository, episodes, gridOutageService, publisher, jsonMapper, clock);
     private final LocalDateTime since = now().minusMinutes(1);
 
     @BeforeEach
@@ -73,6 +76,7 @@ class SheddingMessageWatchTest {
         when(registry.of(InverterBrand.SOLAX)).thenReturn(Optional.of(SOLAX));
         when(plugWatch.decidedSince()).thenReturn(Optional.of(since));
         when(plugWatch.restoredSince(any())).thenReturn(List.of());
+        when(ovenWatch.current()).thenReturn(Optional.of(new OvenReading(OvenReading.State.IDLE, since)));
         plugs(PlugState.CUT, PlugState.WAITING);
         shedding(true);
         grid(GridStateReply.LOST);
@@ -278,6 +282,50 @@ class SheddingMessageWatchTest {
         final JsonNode running = published(1).getFirst();
         assertThat(running.get("event").asString()).isEqualTo("load shedding device running");
         assertThat(running.get("devices").values()).extracting(JsonNode::asString).containsExactly("KETTLE");
+    }
+
+    //the oven read working (HAS-564): named OVEN with the loads at work, stored like a plug, told once
+    @Test
+    void should_tell_the_oven_working_once() {
+        when(ovenWatch.current()).thenReturn(Optional.of(new OvenReading(OvenReading.State.WORKING, since)));
+
+        pass();
+        pass();
+
+        final List<JsonNode> sent = published(2);
+        assertThat(sent.getFirst().get("devices").values()).extracting(JsonNode::asString).containsExactly("KETTLE");
+        assertThat(sent.get(1).get("event").asString()).isEqualTo("load shedding device running");
+        assertThat(sent.get(1).get("devices").values()).extracting(JsonNode::asString)
+            .containsExactly("WASHING MACHINE", "OVEN");
+        assertThat(stored(2)).extracting(LoadSheddingMessageEntity::event, LoadSheddingMessageEntity::devices)
+            .containsExactly(tuple("started", "KETTLE"), tuple("running", "WASHING MACHINE\nOVEN"));
+    }
+
+    //the oven not read in the episode yet: the start waits for its first reading
+    @Test
+    void should_wait_with_the_start_for_the_oven() {
+        when(ovenWatch.current()).thenReturn(Optional.empty());
+        pass();
+        verify(publisher, never()).publishHousehold(anyString());
+
+        when(ovenWatch.current()).thenReturn(Optional.of(new OvenReading(OvenReading.State.WORKING, since)));
+        pass();
+
+        assertThat(published(2)).extracting(node -> node.get("event").asString())
+            .containsExactly("load shedding started", "load shedding device running");
+    }
+
+    //a restart during the episode: the oven told before the restart is not told again
+    @Test
+    void should_not_tell_the_oven_again_after_a_restart() {
+        when(repository.findOfLatestEpisode()).thenReturn(Flux.just(row(since, "started", List.of("KETTLE")),
+            row(since, "running", List.of("WASHING MACHINE", "OVEN"))));
+        when(ovenWatch.current()).thenReturn(Optional.of(new OvenReading(OvenReading.State.WORKING, since)));
+
+        pass();
+        pass();
+
+        verify(publisher, never()).publishHousehold(anyString());
     }
 
     //a restart after the end: the end told if the episode ended within LATE_AFTER, never the start again
