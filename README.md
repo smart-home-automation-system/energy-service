@@ -85,6 +85,10 @@ planned outage of Tauron.
   loads still at work (each plug once an episode) and the end once the plugs were given back or 5 minutes after it (the
   plugs switched on again) - the household category, worded by notification-service, the subject the SOLAX; an end by the
   switch with the grid still lost is not told; what was told in `load_shedding_message`, so a restart repeats nothing;
+- **the oven during the load shedding** (HAS-563): the oven has no plug - it is read from the Electrolux Group Developer
+  API once a minute while the load shedding lasts (`working`, `idle` or `unknown`, in `GET /shedding`) and **never
+  stopped**; the rotating tokens of the cloud stored in `electrolux_token` before they are used (a restart keeps them), a
+  refused token one alert on Discord;
 - **the grid frequency off its band** (HAS-503): the grid meter outside 49.8 - 50.2 Hz for 2 minutes is an alert on
   Discord naming the likely cause - a generator of Tauron during its outage going on now - with a reminder every hour and
   an info when it is back; the inverters do not connect to such a grid, so the automatic charge waits;
@@ -322,6 +326,10 @@ range seen once it is back inside the band for `back-after` (PT5M); kept in `sou
   names, generations and rules in `energy.shedding.plugs` (`at-once`, or `when-idle` with `idle-below-watts` 0.5 - 100 and
   `idle-for` 1 - 60 min, a bare number minutes), `energy.shedding.command-again-after` (PT1M, 30 s - 10 min, a bare number
   seconds). **A local run switches the real plugs** during a load shedding.
+- **The oven** (HAS-563): `electrolux-api-key` and `electrolux-refresh-token` (the API key and the first refresh token of the
+  owner's account on developer.electrolux.one - secret, mandatory) and `oven-appliance-id` (mandatory);
+  `energy.shedding.oven.base-url`. **A local run against the production database rotates the tokens of the pod** - the
+  pod takes the stored pair again after a refusal, but a run outside the cluster is better pointed at a throwaway database.
 - **The judgement of the forecast** (HAS-372): `energy.forecast.initial-performance-ratio` (0.8, 0.3 - 1.0),
   `calibration-days` (28, 7 - 90), `min-calibration-days` (5, at most `calibration-days`), `stale-after` (PT3H, 1 - 24 h),
   `bands.none-below` / `poor-below` / `fair-below` (0.10 / 0.40 / 0.80 of the house load, ascending).
@@ -343,7 +351,7 @@ Under the base path `/home/energy`, routed by the gateway by path, every method.
 | `GET` | `/home/energy/automation` | the settings of the automatic charge before a planned outage (HAS-338): `chargeBeforeOutage` (always written, `false` until turned on), `targetSoc`, `chargePowerKw`, `marginMinutes`, `updatedAt` (left out before the first change); since HAS-523 `loadShedding` - the switch of the load shedding during an outage of the grid (always written, `true` by default) |
 | `PUT` | `/home/energy/automation` | replaces them, body JSON with every field: `chargeBeforeOutage`, `targetSoc` 10 - 100, `chargePowerKw` 1 - 8, `marginMinutes` 0 - 720; `400 INVALID_AUTOMATION` with the reason. Turning the switch off cancels no charge already running |
 | `PUT` | `/home/energy/automation/shedding` | the switch of the load shedding alone (HAS-523), body JSON `{"enabled": true}` or `false`; `400 INVALID_AUTOMATION` without it; answers the settings as `GET /automation`. Turned off it ends a load shedding that lasts with the next pass of its watch (within 15 s) |
-| `GET` | `/home/energy/shedding` | the load shedding and its plugs (HAS-524): `shedding` as `/status` answers it, `plugs` in the order of the list - `name`, `rule` (`at once`, `when idle`), `state` (`none`, `off before`, `waiting` - at work, cut once idle, `cutting` - an off not confirmed, `cut`, `by hand`) and `since`, `reachable` (always written, `null` before the first call), the last `power` (W) and `readAt`, `idleSince` of a waiting plug below its threshold - each left out without one; both parts left out after a start until read. No call to a plug |
+| `GET` | `/home/energy/shedding` | the load shedding and its plugs (HAS-524): `shedding` as `/status` answers it, `plugs` in the order of the list - `name`, `rule` (`at once`, `when idle`), `state` (`none`, `off before`, `waiting` - at work, cut once idle, `cutting` - an off not confirmed, `cut`, `by hand`) and `since`, `reachable` (always written, `null` before the first call), the last `power` (W) and `readAt`, `idleSince` of a waiting plug below its threshold - each left out without one; both parts left out after a start until read; since HAS-563 `oven` - `state` (`working` - a programme running, paused or waiting for its delayed start, `idle`, `unknown` - not connected, a failed call), `checkedAt` - read from the Electrolux cloud while the load shedding lasts, left out while the oven was not read in the latest episode. No call to a plug or to the cloud |
 | `GET` | `/home/energy/alerts` | the alarms that last, newest first (HAS-341, the open alarms of the dashboard): `source` (`solax`, `sofar`, `meter`, `phase a` / `b` / `c`, `battery`), `kind` (`silent`, `overload`, `alarm`, `production`, `frequency` - HAS-503, `reserve` - source `solax` the floor of the inverter below the reserve, HAS-518, source `battery` the battery below it, HAS-495), `openedAt` (house time), `detail` - the name of an alarm as the inverter words it (a SOLAX alarm without its code and start), left out for the other kinds; `[]` without one |
 | `POST` | `/home/energy/battery/charge?source=` | a charge of the battery from the grid (HAS-336), body JSON `{"targetSoc": 10-100, "until": "<house time>"}`, both optional (`{}` - to 100 % within the estimate: the SOC to the target at 5 kW plus an hour, at most 23 h); `source` `dashboard` (default) or `automation`. `202` with the run as requested - the command is followed every 10 s. `400 INVALID_CHARGE`, `409 CHARGE_IN_PROGRESS` (a run open or being set back), `409 TARGET_REACHED`, `429 WRITE_TOO_SOON` (at most one write a minute), `503 INVERTER_UNAVAILABLE` (the SOC not known), `503 REGISTRY_UNAVAILABLE`, `404 NOT_FOUND_INVERTER`, `502 DEVICE_FAILED` (the cloud refused the command) |
 | `DELETE` | `/home/energy/battery/charge` | the charge going on ended and the standing Self Use set back - the baseline of the owner, or the battery reserve while it holds (HAS-494); `202` with the run (`ending` while the cloud refused the baseline - tried again every minute); `404 NOT_FOUND_CHARGE`, `429 WRITE_TOO_SOON` |
@@ -412,3 +420,6 @@ services needs `GRANT USAGE, CREATE ON SCHEMA public` before the first start, or
   (`off`, `on`) with its outcome (`taken`, or `failed` with its cause), kept.
 - `V24` (HAS-525) `load_shedding_message`: one row a message told to the household - the episode (`episode_started_at`),
   the event (`started`, `running`, `over`), the plugs named and when it was told; kept.
+- `V25` (HAS-563) `electrolux_token`: one row - the refresh and the access token of the Electrolux cloud, when the access
+  token lapses and when the pair was taken; empty until the first refresh, replaced by every refresh (the refresh token
+  rotates).

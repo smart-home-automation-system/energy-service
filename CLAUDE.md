@@ -15,8 +15,8 @@ Tauron (HAS-337), the charge of the battery (HAS-336) and its automation before 
 summary (HAS-339), the irradiance forecast (HAS-371) and its judgement and calibration (HAS-372), the readings of the
 eLicznik portal (HAS-340), the battery reserve (HAS-494), the grid frequency alert (HAS-503), the history of the voltage, the current and the
 frequency (HAS-506), the outages seen after the fact (HAS-505), the settings of the SOLAX read from its dongle
-(HAS-518), the battery below its reserve (HAS-495), the state of the load shedding (HAS-523), its plugs (HAS-524) and its messages to the
-household (HAS-525), and reviews them in IntelliJ.
+(HAS-518), the battery below its reserve (HAS-495), the state of the load shedding (HAS-523), its plugs (HAS-524), its messages to the
+household (HAS-525) and the oven read from the Electrolux cloud (HAS-563), and reviews them in IntelliJ.
 
 ## Role in the system
 
@@ -31,7 +31,8 @@ household (HAS-525), and reviews them in IntelliJ.
   station (HAS-333, `GET /home/weather/current` by k8s DNS). The public API of Tauron Dystrybucja (HAS-337,
   `www.tauron-dystrybucja.pl`, no login). The forecast API of Open-Meteo (HAS-371, `api.open-meteo.com`, no key). The
   eLicznik portal of Tauron Dystrybucja (HAS-340, `logowanie.tauron-dystrybucja.pl` and `elicznik.tauron-dystrybucja.pl`,
-  the login of the owner - no official API).
+  the login of the owner - no official API). The Electrolux Group Developer API for the oven during the load shedding
+  (HAS-563, `api.developer.electrolux.one`, an API key and the rotating tokens of the owner's account) - read only.
 - Writes: the Self Use work mode of the SOLAX through the SolaX cloud - a charge from the grid, the standing Self Use
   after it (the baseline or the battery reserve, HAS-494) and the reserve itself
   (HAS-336), at most one command a minute. The plugs of the load shedding (HAS-524): their output 0 over HTTP - a Gen1 by
@@ -95,7 +96,7 @@ household (HAS-525), and reviews them in IntelliJ.
   `@Scheduled` method is wrapped in `ScheduledPass.bounded`, its limit below its delay and pinned by a
   test that hangs the pass (the reconciliation 1 min, the snapshot 50 s); the scheduler has the pool of
   10 of the library.
-  The outage watch: every 15 s, bounded at 14 s. The load shedding watch: every 15 s, bounded at 14 s; its plugs every 30 s, bounded at 28 s; its messages every 15 s, bounded at 14 s. The monitor of
+  The outage watch: every 15 s, bounded at 14 s. The load shedding watch: every 15 s, bounded at 14 s; its plugs every 30 s, bounded at 28 s; its messages every 15 s, bounded at 14 s; the oven every 60 s, bounded at 50 s, and the keeper of its tokens every hour, bounded at 50 s. The monitor of
   the sources: every minute, bounded at 50 s.
 - **The broker**: one connection, the auto-configured one, to `/device` (user `device`, `rabbitmq-password`),
   the listener with manual ack, prefetch 3 and observation (`EnergyServiceApplicationTest`). The notifications
@@ -719,6 +720,53 @@ household (HAS-525), and reviews them in IntelliJ.
   - The end is seen by this watch up to 15 s after the load shedding watch, so `occurredAt` of `over` is that time; of
     `started` the start of the episode; of `running` the pass.
   - Proven by a real outage only (owner rule): the three messages seen on it.
+- **The oven during the load shedding** (HAS-563, epic HAS-520, package `shedding.oven`; explored in HAS-528) - what is
+  easy to break:
+  - **The owner's decision (2026-11-30)**: the Electrolux EOB8S39WZ (3.5 kW) has no plug and none will be fitted; it is
+    only read and the household told (HAS-564) - **never stopped**: `ElectroluxClient` has no command at all (no
+    `PUT /command`, no STOPRESET), pinned by `ElectroluxClientTest`. There is no lock and no power reading in the cloud.
+  - **The tokens rotate**: `POST /api/v1/token/refresh {"refreshToken"}` answers a new pair (`accessToken`,
+    `refreshToken`, `expiresIn` in seconds - 43200 in the reference) and the refresh token sent is dead. `ElectroluxTokens`
+    holds the new pair at once and stores it in `electrolux_token` (V25, one row, an upsert) **before** its access token is
+    handed out; a pair the database did not take is stored with the next need, never refreshed over. The table is read
+    once after a start; while it is empty the refresh token of the secret (`electrolux-refresh-token`) is exchanged - so
+    the secret holds a dead token after the first refresh, by design. The access token is refreshed 5 min before it
+    lapses (on need), the pair once a day by the keeper (every hour, 1 min after the start, bounded at 50 s) so that the
+    refresh token does not lapse between outages. One refresh at a time (a shared `Mono`, as the SolaX cloud).
+  - **A refusal** (401 / 403 of the refresh - a 400 is a failure, the token may be live) reads the table again first -
+    another instance on the same database (a run outside the cluster) may have rotated the pair under the pod: its pair is
+    taken, its access token used while valid (a refresh would rotate it under the other again). Then the one of the secret once
+    a pod when it differs - **the way back after the alert**: the owner takes a new token on developer.electrolux.one
+    (Dashboard -> GET ACCESS TOKEN), puts its refresh token into the secret `energy` and restarts the pod. A refusal that
+    stays is one alert on the technical channel an episode (until a refresh succeeds). A refresh that got no answer or a
+    5xx is no alert (the internet may be down with the grid) - only the oven unknown.
+  - `OvenWatch` - every 60 s (55 s after the start), bounded at 50 s, **only while `LoadSheddingWatch.current()` is
+    active** (5000 calls a day on the free tier). `OvenRules` (pure): `connectionState` connected and
+    `properties.reported.applianceState` RUNNING, PAUSED or DELAYED_START - `working` (RUNNING stays through the thermostat
+    cycles), any other state `idle`, not connected or no state `unknown`; a 401 of the read takes a new access token and
+    reads once more; a 429 skips the pass and keeps the reading; any other failure is `unknown` (one WARN an hour a kind,
+    `FailureLog`). The reading belongs to its episode: it stays after the end with its time and is left out once another
+    episode started, until the oven is read in it; a change of state is an INFO. A caller cut off during a refresh does
+    not cancel it (`cache()` keeps the source running - pinned): the rotated pair is still stored.
+  - `GET /shedding` answers `oven` (`state`, `checkedAt`), left out while the oven was not read since the start.
+  - **Never in a log**: the refresh goes through a `WebClient` without the filter of Logbook
+    (`ElectroluxClient.withoutLogbook` drops the `LogbookExchangeFilterFunction` cholewa-commons puts on the injected
+    builder) - request and answer; the read is logged with `Authorization` (default filter) and `x-api-key`
+    (`LogbookConfig`) masked, `accessToken` / `refreshToken` of a JSON body masked as well; pinned by
+    `ElectroluxLogbookTest`. The entity, the pair and `OvenProperties` print no token or key.
+  - The id of the oven has a colon (`999011524_00:...`): it is put into the path as it is (a variable of a URI template
+    would send `%3A`).
+  - The API key, the first refresh token (secret `energy`: `electrolux-api-key`, `electrolux-refresh-token`) and the
+    oven (`oven-appliance-id`, the manifest) are required; the read-only helper of the exploration is
+    `organization-repository/claude/scripts/electrolux-api.sh` (GET only).
+  - **Rehearsed** (2026-11-30): the released 0.28.0 image applied V1-V24 on a throwaway PostgreSQL with SSL (a user with
+    `USAGE, CREATE` on `public` only), an open `load_shedding` row inserted, the new jar V25 against a stub of the cloud
+    (rotating tokens, a used one refused, access tokens of 6 min): the secret exchanged 55 s after the start, the oven read
+    `working`, the pair rotated a minute later and stored; **after a restart the stored refresh token was used, not the
+    secret** (dead by then); a reset of the stub (a new token in the secret) - the stored one refused, the secret tried once,
+    no alert, the oven `idle`. No token or key in the log: the refresh not logged at all, the read with `Authorization` and
+    `x-api-key` as XXX.
+  - The first real read of the oven is checked with the owner (DoD) - the load shedding is not forced for it.
 - **The planned outages of Tauron** (HAS-337, package `tauron`) - what is easy to break:
   - **The API** (the one of the Home Assistant integration Eales/tauron-dystrybucja, checked 2026-11-03): `cities?partName=`,
     `streets?partName=&ownerGAID=<the GAID of the town>` (not its OwnerGAID - that answers an empty list), `outages/address`

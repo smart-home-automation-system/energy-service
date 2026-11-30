@@ -170,6 +170,14 @@ energy:
         idle-for: PT10M
     # a command a plug did not confirm is sent again only once a read shows it was not taken, not before this
     command-again-after: PT1M
+    # the oven (HAS-563): no plug - read from the Electrolux Group Developer API once a minute while the load shedding is
+    # on, never stopped. The API key and the first refresh token from the secret energy (the rotated tokens are stored in
+    # electrolux_token), the oven from the manifest - no default
+    oven:
+      base-url: https://api.developer.electrolux.one
+      api-key: ${electrolux-api-key}
+      refresh-token: ${electrolux-refresh-token}
+      appliance-id: ${oven-appliance-id}
   # the silence of the sources (HAS-332): the dongle of the SOLAX not answering and the grid meter silent on MQTT and
   # RPC for this long is an alert, a reminder every reminder-every while it lasts, an info on its return
   availability:
@@ -410,6 +418,12 @@ cholewa:
       variable: plug-dryer-machine-address
     - property: energy.shedding.plugs[8].address
       variable: plug-dishwasher-address
+    - property: energy.shedding.oven.api-key
+      variable: electrolux-api-key
+    - property: energy.shedding.oven.refresh-token
+      variable: electrolux-refresh-token
+    - property: energy.shedding.oven.appliance-id
+      variable: oven-appliance-id
 
 server:
   port: 6200
@@ -517,11 +531,19 @@ plug-washing-machine-address: localhost:1
 plug-dryer-machine-address: localhost:1
 plug-dishwasher-address: localhost:1
 
+# the Electrolux cloud at an address nothing listens on, a key, a token and an oven that are not the ones of the house
+electrolux-api-key: test
+electrolux-refresh-token: test
+oven-appliance-id: "999011524_00:00000000-000000000000"
+
 # a meter that is not the one of the house, at an address nothing listens on
 energy:
   meter:
     device-id: shellypro3em-000000000000
     address: localhost:1
+  shedding:
+    oven:
+      base-url: http://localhost:1
   # a cloud at an address nothing listens on, an application and a plant that are not the ones of the house
   solax:
     cloud:

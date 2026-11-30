@@ -1,5 +1,6 @@
 package cloud.cholewa.energy.api;
 
+import cloud.cholewa.energy.api.model.OvenReply;
 import cloud.cholewa.energy.api.model.SheddingPlugReply;
 import cloud.cholewa.energy.api.model.SheddingPlugsReply;
 import cloud.cholewa.energy.api.model.SheddingReply;
@@ -19,7 +20,8 @@ import java.util.List;
 
 import static org.mockito.Mockito.when;
 
-//GET /shedding (HAS-524) - the contract of the dashboard and of the messages of HAS-525, so the body is written out whole
+//GET /shedding (HAS-524, the oven HAS-563) - the contract of the dashboard and of the messages of HAS-525, so the body is
+//written out whole
 @WebFluxTest(SheddingController.class)
 @Import(ExceptionHandlerConfig.class)
 class SheddingControllerTest {
@@ -40,7 +42,8 @@ class SheddingControllerTest {
                 new SheddingPlugReply("KETTLE", "at once", "cut", AT, true, null, AT.plusSeconds(30), null),
                 new SheddingPlugReply("WASHING MACHINE", "when idle", "waiting", AT, true, 2.5, AT.plusSeconds(30),
                     AT.plusSeconds(30)),
-                new SheddingPlugReply("DISHWASHER", "when idle", "none", null, null, null, null, null)))));
+                new SheddingPlugReply("DISHWASHER", "when idle", "none", null, null, null, null, null)),
+            new OvenReply("working", AT.plusSeconds(40)))));
 
         webTestClient.get().uri("/shedding")
             .exchange()
@@ -52,14 +55,15 @@ class SheddingControllerTest {
                     "reachable": true, "readAt": "2026-11-28T12:00:30"},
                    {"name": "WASHING MACHINE", "rule": "when idle", "state": "waiting", "since": "2026-11-28T12:00:00",
                     "reachable": true, "power": 2.5, "readAt": "2026-11-28T12:00:30", "idleSince": "2026-11-28T12:00:30"},
-                   {"name": "DISHWASHER", "rule": "when idle", "state": "none", "reachable": null}]}""",
+                   {"name": "DISHWASHER", "rule": "when idle", "state": "none", "reachable": null}],
+                 "oven": {"state": "working", "checkedAt": "2026-11-28T12:00:40"}}""",
                 JsonCompareMode.STRICT);
     }
 
     //after a start, before the watches read: nothing answered as off
     @Test
     void should_leave_out_what_is_not_known_yet() {
-        when(sheddingPlugService.shedding()).thenReturn(Mono.just(new SheddingPlugsReply(null, null)));
+        when(sheddingPlugService.shedding()).thenReturn(Mono.just(new SheddingPlugsReply(null, null, null)));
 
         webTestClient.get().uri("/shedding")
             .exchange()

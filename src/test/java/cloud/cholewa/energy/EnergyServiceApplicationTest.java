@@ -118,7 +118,15 @@ class EnergyServiceApplicationTest {
             assertThat(required(26 + i)).containsExactly("energy.shedding.plugs[%d].address".formatted(i),
                 variables.get(i));
         }
-        assertThat(applicationContext.getEnvironment().getProperty("cholewa.required-properties[35].property")).isNull();
+    }
+
+    //HAS-563: the API key and the first refresh token of the Electrolux cloud (the secret energy), the oven (the manifest)
+    @Test
+    void should_require_the_key_the_token_and_the_oven_of_the_electrolux_cloud() {
+        assertThat(required(35)).containsExactly("energy.shedding.oven.api-key", "electrolux-api-key");
+        assertThat(required(36)).containsExactly("energy.shedding.oven.refresh-token", "electrolux-refresh-token");
+        assertThat(required(37)).containsExactly("energy.shedding.oven.appliance-id", "oven-appliance-id");
+        assertThat(applicationContext.getEnvironment().getProperty("cholewa.required-properties[38].property")).isNull();
     }
 
     //HAS-336: the charge at 5 kW plus an hour, at most 23 h, the command given two minutes; the baseline of Self Use the

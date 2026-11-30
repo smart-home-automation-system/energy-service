@@ -19,7 +19,8 @@ import java.util.regex.Pattern;
 //(appSecret, email and the SHA-256 of the password) and its answer carries a refresh_token and the uid of the account (a
 //number) - masked by name, strings and numbers alike. Named apart from the beans of Logbook, which step back for them
 //(ConditionalOnMissingBean) - so the default filters are merged in here. The appId of Solarman travels in the query of the token request, masked with the
-//default query filter. The Authorization header is masked by the default header filter of Logbook
+//default query filter. The Authorization header is masked by the default header filter of Logbook, the x-api-key of the
+//Electrolux cloud here (HAS-563)
 @Configuration
 public class LogbookConfig {
 
@@ -34,11 +35,16 @@ public class LogbookConfig {
     static final Set<String> LOGIN_QUERY = Set.of("ticket", "code", "session_code", "execution", "tab_id", "client_data",
         "state", "nonce", "code_challenge");
     private static final String PORTAL = "tauron-dystrybucja";
+    //the Electrolux cloud (HAS-563): the API key of every call. Its token refresh is kept out of Logbook whole by its
+    //client (ElectroluxClient); the names of the pair are masked here as well, should a body with them ever be logged
+    static final Set<String> API_KEY_HEADERS = Set.of("x-api-key");
+    static final Set<String> ELECTROLUX_FIELDS = Set.of("accessToken", "refreshToken");
 
     @Bean
     BodyFilter maskingBodyFilter() {
         return BodyFilter.merge(BodyFilter.merge(BodyFilter.merge(BodyFilters.defaultValue(), quotedToken()),
-                JsonBodyFilters.replacePrimitiveJsonProperty(SOLARMAN_FIELDS::contains, MASK)),
+                JsonBodyFilters.replacePrimitiveJsonProperty(
+                    field -> SOLARMAN_FIELDS.contains(field) || ELECTROLUX_FIELDS.contains(field), MASK)),
             BodyFilter.merge(BodyFilters.replaceFormUrlEncodedProperty(ELICZNIK_FORM_FIELDS, MASK), portalPages()));
     }
 
@@ -53,7 +59,8 @@ public class LogbookConfig {
 
     @Bean
     HeaderFilter sessionHeaderFilter() {
-        return HeaderFilter.merge(HeaderFilters.defaultValue(), HeaderFilters.replaceHeaders(SESSION_HEADERS, MASK));
+        return HeaderFilter.merge(HeaderFilter.merge(HeaderFilters.defaultValue(),
+            HeaderFilters.replaceHeaders(SESSION_HEADERS, MASK)), HeaderFilters.replaceHeaders(API_KEY_HEADERS, MASK));
     }
 
     //a page of the portal or of its login names the owner and the address of the house, and carries the codes of the login:

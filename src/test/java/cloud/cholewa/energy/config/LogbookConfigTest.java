@@ -118,4 +118,24 @@ class LogbookConfigTest {
             .filter("session_code=sc1&execution=ex1&client_id=cas&tab_id=t1&ticket=ST-1"))
             .isEqualTo("session_code=XXX&execution=XXX&client_id=cas&tab_id=XXX&ticket=XXX");
     }
+
+    //HAS-563: the pair of the Electrolux cloud, should a body with it ever be logged (its refresh is kept out of Logbook)
+    @Test
+    void should_mask_the_tokens_of_the_electrolux_cloud() {
+        assertThat(filter.filter("application/json", """
+            {"accessToken":"a1b2c3","expiresIn":43200,"tokenType":"Bearer","refreshToken":"d4e5f6"}"""))
+            .doesNotContain("a1b2c3").doesNotContain("d4e5f6").contains("\"expiresIn\":43200");
+    }
+
+    @Test
+    void should_mask_the_api_key_and_the_authorization_of_the_electrolux_cloud() {
+        final HttpHeaders filtered = new LogbookConfig().sessionHeaderFilter().filter(HttpHeaders.empty()
+            .update("x-api-key", "k1")
+            .update("Authorization", "Bearer a1")
+            .update("Accept", "application/json"));
+
+        assertThat(filtered.get("x-api-key")).containsExactly("XXX");
+        assertThat(filtered.get("Authorization")).containsExactly("XXX");
+        assertThat(filtered.get("Accept")).containsExactly("application/json");
+    }
 }
