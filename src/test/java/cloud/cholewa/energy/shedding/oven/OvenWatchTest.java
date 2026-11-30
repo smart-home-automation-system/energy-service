@@ -151,7 +151,7 @@ class OvenWatchTest {
     //the pass is bounded below its delay of a minute
     @Test
     void should_bound_the_pass_below_its_delay() {
-        assertThat(OvenWatch.LIMIT).isLessThan(Duration.ofMinutes(1));
+        assertThat(Duration.ofMinutes(1)).isGreaterThan(OvenWatch.LIMIT);
         when(client.state("access-1")).thenReturn(Mono.never());
 
         StepVerifier.withVirtualTime(watch::watch)
