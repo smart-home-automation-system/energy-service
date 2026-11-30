@@ -12,6 +12,8 @@ import cloud.cholewa.energy.registry.Inverter;
 import cloud.cholewa.energy.registry.InverterRegistry;
 import cloud.cholewa.energy.shedding.LoadSheddingWatch;
 import cloud.cholewa.energy.shedding.Shedding;
+import cloud.cholewa.energy.shedding.oven.OvenReading;
+import cloud.cholewa.energy.shedding.oven.OvenWatch;
 import cloud.cholewa.home.model.HouseholdNotification;
 import cloud.cholewa.home.model.InverterBrand;
 import lombok.RequiredArgsConstructor;
@@ -34,9 +36,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 //Tells the household of the load shedding (HAS-525) - the household category of the notification exchange, worded in
 //Polish by notification-service >= 0.16.0 (the start and the loads at work texted to the members at home, the end pushed
-//only). Every 15 s, after the watches of the load shedding and its plugs: MessageRules on the episode, the plugs and what
-//was told of it. The subject is the SOLAX of the registry - the inverter that judges the grid; before the registry was
-//read nothing is told and the messages wait. Each message is cut off after NOTICE_TIMEOUT (two fit in the bound) and
+//only). Every 15 s, after the watches of the load shedding and its plugs: MessageRules on the episode, the plugs, the oven
+//as OvenWatch last read it in the episode (HAS-564) and what was told of it. The subject is the SOLAX of the registry -
+//the inverter that judges the grid; before the registry was read nothing is told and the messages wait. Each message is cut off after NOTICE_TIMEOUT (two fit in the bound) and
 //never fails the pass; only what the broker confirmed is told - held in memory at once, its row of load_shedding_message
 //stored after, a row the database does not take tried again with every pass. Nothing before the messages of the latest
 //episode were read after a start: a restart repeats none, and an end told before the restart is told after it - unless
@@ -52,6 +54,7 @@ public class SheddingMessageWatch {
 
     private final LoadSheddingWatch loadSheddingWatch;
     private final SheddingPlugWatch plugWatch;
+    private final OvenWatch ovenWatch;
     private final InverterRegistry inverterRegistry;
     private final LoadSheddingMessageRepository repository;
     private final LoadSheddingRepository episodes;
@@ -147,7 +150,7 @@ public class SheddingMessageWatch {
         final List<String> restored = current == null ? List.of() : plugWatch.restoredSince(current.since());
         return plugWatch.plugs()
             .map(plugs -> MessageRules.due(current, shedding.active(), plugWatch.decidedSince().orElse(null), plugs,
-                restored, now))
+                oven(), restored, now))
             .orElse(List.of());
     }
 
@@ -180,6 +183,11 @@ public class SheddingMessageWatch {
             return ToldEpisode.of(shedding.since());
         }
         return held != null && held.endedAt() == null ? held.ended(now, gridBack) : held;
+    }
+
+    //the oven as last read in the episode going on - null while it was not read in it
+    private OvenReading.State oven() {
+        return ovenWatch.current().map(OvenReading::state).orElse(null);
     }
 
     private boolean gridBack() {
