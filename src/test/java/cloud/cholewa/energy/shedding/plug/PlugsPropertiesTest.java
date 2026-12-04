@@ -50,7 +50,7 @@ class PlugsPropertiesTest {
                     tuple("SAUNA PREHEAT", "s", 2, SheddingPlug.Rule.AT_ONCE, null, null),
                     tuple("SANCTUM HEATER", "h", 1, SheddingPlug.Rule.AT_ONCE, null, null),
                     tuple("COFFEE", "c", 3, SheddingPlug.Rule.WHEN_IDLE, 5.0, Duration.ofMinutes(5)),
-                    tuple("THERMOMIX", "t", 3, SheddingPlug.Rule.WHEN_IDLE, 5.0, Duration.ofMinutes(10)),
+                    tuple("THERMOMIX", "t", 3, SheddingPlug.Rule.WHEN_IDLE, 5.0, Duration.ofMinutes(5)),
                     tuple("WASHING MACHINE", "w", 1, SheddingPlug.Rule.WHEN_IDLE, 5.0, Duration.ofMinutes(15)),
                     tuple("DRYER MACHINE", "d", 1, SheddingPlug.Rule.WHEN_IDLE, 5.0, Duration.ofMinutes(5)),
                     tuple("DISHWASHER", "x", 1, SheddingPlug.Rule.WHEN_IDLE, 5.0, Duration.ofMinutes(10)));

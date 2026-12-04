@@ -78,7 +78,9 @@ planned outage of Tauron.
   off (on by default); episodes in `load_shedding`, the state in `/status`, continued across a restart;
 - **the plugs of the load shedding** (HAS-524): while it lasts the kettle, the iron, the sauna preheat and the sanctum
   heater are cut at once, the coffee machine, the Thermomix, the washing machine, the dryer and the dishwasher once their
-  draw stayed low (the end of their work); after it every plug the service cut is switched back on - a plug off at the
+  draw stayed below 5 W for their idle time (the end of their work - the coffee machine, the Thermomix and the dryer
+  5 min, the dishwasher 10 min, the washing machine 15 min; the Thermomix 5 min since HAS-581, the owner's decision of
+  2026-12-03); after it every plug the service cut is switched back on - a plug off at the
   start, or switched by hand meanwhile, is left. Their states in `shedding_plug` (a restart during an outage still gives
   back what it cut), every command in `shedding_plug_command`, all of it in `GET /shedding`;
 - **the household told of the load shedding** (HAS-525): the start once the plugs were first decided (the plugs cut), the

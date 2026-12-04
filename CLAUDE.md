@@ -49,7 +49,7 @@ them in IntelliJ.
   shedding over.
 - Uses libraries: `cholewa-commons` 2.0.0 since HAS-494 (Boot 4.2.0, `spring-boot-starter-rabbitmq`; 1.14.0 since HAS-340) (the pooled `ConnectionFactory`, the required
   properties, the scheduler pool and `ScheduledPass`, the error contract, `NotificationConnection` and the
-  `...Sms` methods of `NotificationPublisher` - HAS-334), `smart-home-sdk` 1.27.0 since HAS-523 (a no-op bump - the household events of the load shedding are published from HAS-525; the registry is read by
+  `...Sms` methods of `NotificationPublisher` - HAS-334), `smart-home-sdk` 1.29.0 since HAS-581 (a no-op bump - the new household events of heating and gate are not published here, both switches over `HouseholdEvent` have a default; 1.27.0 since HAS-523 - the household events of the load shedding are published from HAS-525; the registry is read by
   `?kind=inverter`; the kind `inverter` and `InverterBinding`, HAS-326),
   `shelly-client` 2.7.0 since HAS-340 **with its beans on** (`ShellyRpcClient`, `ShellyGen1Client`,
   `ShellyMqttDecoder`; pinned by `EnergyServiceApplicationTest`) - 2.3.0 brought `EmStatus`, `EmDataStatus`
@@ -662,9 +662,10 @@ them in IntelliJ.
     `EnergyServiceApplicationTest`). A list given by another source replaces the one of the yaml whole.
   - **The list of the owner** (2026-11-28): at once - KETTLE, IRON, SAUNA PREHEAT, SANCTUM HEATER (no service drives it
     since heating-service 1.21.0, HAS-388: sanctum is heated by its air conditioner, the plug is switched only by hand);
-    when idle - COFFEE 5 W / 5 min, THERMOMIX 5 W / 10 min, WASHING MACHINE 5 W / 15 min, DRYER MACHINE 5 W / 5 min,
+    when idle - COFFEE 5 W / 5 min, THERMOMIX 5 W / 5 min, WASHING MACHINE 5 W / 15 min, DRYER MACHINE 5 W / 5 min,
     DISHWASHER 5 W / 10 min (the three appliances by their `ApplianceSettings` of the registry: `idleBelowWatts` and
-    `finishedAfterMinutes`). Pinned by `PlugsPropertiesTest`.
+    `finishedAfterMinutes`). Pinned by `PlugsPropertiesTest`. THERMOMIX 5 min since HAS-581 (owner, 2026-12-03: in the
+    short outage of that day it waited its 10 minutes and was cut seconds before the end - now like the coffee machine).
   - `PlugRules` (pure, `PlugRulesTest`): while active a plug read off for the first time is `off before` and never
     switched; one on is cut at once, or `waiting` until its draw stays below its threshold for its idle time without a
     break (a reading at the threshold or without a valid draw counts anew - a Gen1 meter answering `is_valid: false` keeps
