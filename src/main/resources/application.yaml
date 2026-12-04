@@ -149,7 +149,7 @@ energy:
         generation: 3
         rule: when-idle
         idle-below-watts: 5
-        idle-for: PT10M
+        idle-for: PT5M
       - name: WASHING MACHINE
         address: ${plug-washing-machine-address}
         generation: 1
