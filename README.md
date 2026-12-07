@@ -92,6 +92,9 @@ planned outage of Tauron.
   stopped**; the rotating tokens of the cloud stored in `electrolux_token` before they are used (a restart keeps them), a
   refused token one alert on Discord; since HAS-564 a working oven is one more load at work of the household message
   (`OVEN`), once an episode - with the start when it works then, never for `idle` or `unknown`;
+- **a working load cut after its work** (HAS-567): a plug told as still at work and then cut by the service (the off
+  confirmed) is told once more, as cut - the plugs cut in one pass in one message, each once an episode; never a plug cut
+  at once, one switched by hand, nor anything after the end (worded by notification-service >= 0.19.0 on Discord);
 - **the grid frequency off its band** (HAS-503): the grid meter outside 49.8 - 50.2 Hz for 2 minutes is an alert on
   Discord naming the likely cause - a generator of Tauron during its outage going on now - with a reminder every hour and
   an info when it is back; the inverters do not connect to such a grid, so the automatic charge waits;
@@ -426,3 +429,4 @@ services needs `GRANT USAGE, CREATE ON SCHEMA public` before the first start, or
 - `V25` (HAS-563) `electrolux_token`: one row - the refresh and the access token of the Electrolux cloud, when the access
   token lapses and when the pair was taken; empty until the first refresh, replaced by every refresh (the refresh token
   rotates).
+- `V26` (HAS-567) `load_shedding_message` takes the event `cut` - a load cut after its work.
