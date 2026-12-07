@@ -15,7 +15,10 @@ import java.util.stream.Stream;
 //(at most OVEN_WAIT after the start): the plugs cut (an off not confirmed included), even none. running - the plugs at work (waiting), with the start and then each plug found waiting
 //later, every plug once an episode; the oven (HAS-564) is one more of them, named OVEN, once an episode the first time it
 //is read working in it - with the start when it works then, never in the start itself, never before it nor after the end;
-//idle, unknown or not read tells nothing. over - once the episode ended and no plug is the service's any more, or
+//idle, unknown or not read tells nothing. cut (HAS-567) - a plug told as running in the episode and now cut by the
+//service (the off confirmed), the plugs cut in one pass in one message, every plug once an episode; never a plug cut at
+//once (the start names it), one that went by hand, the oven (never cut) nor anything after the end. over - once the
+//episode ended and no plug is the service's any more, or
 //OVER_AFTER after the end in any case: the plugs switched on again; never without the start told, and never for an end
 //with the grid not back (the switch turned off in an outage - the house still runs on the battery). Each is told after
 //the one before it, so a message not told holds back those behind it
@@ -61,7 +64,18 @@ final class MessageRules {
         if (!running.isEmpty()) {
             due.add(new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_DEVICE_RUNNING, running, now));
         }
+        final List<String> cut = names(plugs, view -> cutAfterWork(episode, view));
+        if (!cut.isEmpty()) {
+            due.add(new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_DEVICE_CUT, cut, now));
+        }
         return due;
+    }
+
+    //told as at work in this episode, now cut with the off confirmed, and not told as cut yet
+    private static boolean cutAfterWork(final ToldEpisode episode, final SheddingPlugWatch.PlugView view) {
+        final String name = view.plug().name();
+        return view.held().state() == PlugState.CUT && episode.running().contains(name)
+            && !episode.cut().contains(name);
     }
 
     //the start waits for the first reading of the oven in the episode, so an oven working then is in the running message

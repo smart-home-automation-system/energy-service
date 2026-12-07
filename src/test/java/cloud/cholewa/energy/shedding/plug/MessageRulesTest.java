@@ -11,7 +11,8 @@ import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-//what the household is told of the load shedding (HAS-525), the oven among the loads at work (HAS-564)
+//what the household is told of the load shedding (HAS-525), the oven among the loads at work (HAS-564), the loads cut
+//after their work (HAS-567)
 class MessageRulesTest {
 
     private static final LocalDateTime SINCE = LocalDateTime.of(2026, 11, 29, 12, 0);
@@ -68,17 +69,18 @@ class MessageRulesTest {
     //a plug unreachable at the start and found at work later is told alone; one told is never told again
     @Test
     void should_tell_each_plug_at_work_once_an_episode() {
-        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true, Set.of("WASHING MACHINE"), false);
+        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true, Set.of("WASHING MACHINE"), Set.of(),
+            false);
 
         assertThat(due(told, true, SINCE, PLUGS, List.of(), NOW)).containsExactly(
             new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_DEVICE_RUNNING, List.of("DRYER MACHINE"), NOW));
         assertThat(due(new ToldEpisode(SINCE, null, false, true, Set.of("WASHING MACHINE", "DRYER MACHINE"),
-            false), true, null, PLUGS, List.of(), NOW)).isEmpty();
+            Set.of(), false), true, null, PLUGS, List.of(), NOW)).isEmpty();
     }
 
     @Test
     void should_tell_the_end_once_no_plug_is_the_services() {
-        final ToldEpisode ended = new ToldEpisode(SINCE, NOW, true, true, Set.of(), false);
+        final ToldEpisode ended = new ToldEpisode(SINCE, NOW, true, true, Set.of(), Set.of(), false);
         final List<SheddingPlugWatch.PlugView> given = List.of(plug("KETTLE", PlugState.NONE),
             plug("WASHING MACHINE", PlugState.NONE));
 
@@ -91,7 +93,7 @@ class MessageRulesTest {
     //a plug that does not answer after the end holds the end back for OVER_AFTER, not longer
     @Test
     void should_tell_the_end_after_its_time_with_a_plug_still_cut() {
-        final ToldEpisode ended = new ToldEpisode(SINCE, NOW, true, true, Set.of(), false);
+        final ToldEpisode ended = new ToldEpisode(SINCE, NOW, true, true, Set.of(), Set.of(), false);
         final LocalDateTime later = NOW.plus(MessageRules.OVER_AFTER);
 
         assertThat(due(ended, false, SINCE, PLUGS, List.of("WASHING MACHINE"), later.minusSeconds(1)))
@@ -105,18 +107,18 @@ class MessageRulesTest {
     void should_never_tell_an_end_without_its_start_nor_twice() {
         final List<SheddingPlugWatch.PlugView> given = List.of(plug("KETTLE", PlugState.NONE));
 
-        assertThat(due(new ToldEpisode(SINCE, NOW, true, false, Set.of(), false), false, SINCE, given,
+        assertThat(due(new ToldEpisode(SINCE, NOW, true, false, Set.of(), Set.of(), false), false, SINCE, given,
             List.of(), NOW.plusHours(1))).isEmpty();
-        assertThat(due(new ToldEpisode(SINCE, NOW, true, true, Set.of(), true), false, SINCE, given,
+        assertThat(due(new ToldEpisode(SINCE, NOW, true, true, Set.of(), Set.of(), true), false, SINCE, given,
             List.of(), NOW.plusHours(1))).isEmpty();
-        assertThat(due(new ToldEpisode(SINCE, null, false, true, Set.of(), false), false, SINCE, given,
+        assertThat(due(new ToldEpisode(SINCE, null, false, true, Set.of(), Set.of(), false), false, SINCE, given,
             List.of(), NOW.plusHours(1))).isEmpty();
     }
 
     //the switch turned off in an outage: the house still on the battery, nobody told the grid is back
     @Test
     void should_not_tell_an_end_with_the_grid_not_back() {
-        assertThat(due(new ToldEpisode(SINCE, NOW, false, true, Set.of(), false), false, SINCE,
+        assertThat(due(new ToldEpisode(SINCE, NOW, false, true, Set.of(), Set.of(), false), false, SINCE,
             List.of(plug("KETTLE", PlugState.NONE)), List.of("KETTLE"), NOW.plusHours(1))).isEmpty();
     }
 
@@ -172,8 +174,8 @@ class MessageRulesTest {
     //found working later: alone, the plugs told before not told again
     @Test
     void should_tell_the_oven_working_later() {
-        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true, Set.of("WASHING MACHINE", "DRYER MACHINE"),
-            false);
+        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true,
+            Set.of("WASHING MACHINE", "DRYER MACHINE"), Set.of(), false);
 
         assertThat(MessageRules.due(told, true, SINCE, PLUGS, State.WORKING, List.of(), NOW)).containsExactly(
             new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_DEVICE_RUNNING, List.of("OVEN"), NOW));
@@ -182,7 +184,7 @@ class MessageRulesTest {
     @Test
     void should_never_tell_the_oven_twice_an_episode() {
         final ToldEpisode told = new ToldEpisode(SINCE, null, false, true,
-            Set.of("WASHING MACHINE", "DRYER MACHINE", "OVEN"), false);
+            Set.of("WASHING MACHINE", "DRYER MACHINE", "OVEN"), Set.of(), false);
 
         assertThat(MessageRules.due(told, true, SINCE, PLUGS, State.WORKING, List.of(), NOW)).isEmpty();
     }
@@ -190,8 +192,8 @@ class MessageRulesTest {
     //idle, unknown - never read as working nor as off - and not read in the episode tell nothing
     @Test
     void should_tell_nothing_of_the_oven_idle_unknown_or_not_read() {
-        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true, Set.of("WASHING MACHINE", "DRYER MACHINE"),
-            false);
+        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true,
+            Set.of("WASHING MACHINE", "DRYER MACHINE"), Set.of(), false);
 
         assertThat(MessageRules.due(told, true, SINCE, PLUGS, State.IDLE, List.of(), NOW)).isEmpty();
         assertThat(MessageRules.due(told, true, SINCE, PLUGS, State.UNKNOWN, List.of(), NOW)).isEmpty();
@@ -201,13 +203,13 @@ class MessageRulesTest {
     //after the end only the end is told - a reading of the episode that stays is not a load at work
     @Test
     void should_never_tell_the_oven_after_the_end() {
-        final ToldEpisode ended = new ToldEpisode(SINCE, NOW, true, true, Set.of(), false);
+        final ToldEpisode ended = new ToldEpisode(SINCE, NOW, true, true, Set.of(), Set.of(), false);
         final List<SheddingPlugWatch.PlugView> given = List.of(plug("KETTLE", PlugState.NONE));
 
         assertThat(MessageRules.due(ended, false, SINCE, given, State.WORKING, List.of("KETTLE"), NOW.plusMinutes(1)))
             .containsExactly(new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_OVER, List.of("KETTLE"), NOW));
-        assertThat(MessageRules.due(new ToldEpisode(SINCE, NOW, true, true, Set.of(), true), false, SINCE, given,
-            State.WORKING, List.of(), NOW.plusMinutes(2))).isEmpty();
+        assertThat(MessageRules.due(new ToldEpisode(SINCE, NOW, true, true, Set.of(), Set.of(), true), false, SINCE,
+            given, State.WORKING, List.of(), NOW.plusMinutes(2))).isEmpty();
     }
 
     //the oven is one of the at most 20 names - beyond them it waits for the next pass
@@ -216,10 +218,71 @@ class MessageRulesTest {
         final List<SheddingPlugWatch.PlugView> many = IntStream.rangeClosed(1, 20)
             .mapToObj(i -> plug("PLUG " + i, PlugState.WAITING))
             .toList();
-        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true, Set.of(), false);
+        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true, Set.of(), Set.of(), false);
 
         assertThat(MessageRules.due(told, true, SINCE, many, State.WORKING, List.of(), NOW).getFirst().devices())
             .hasSize(MessageRules.MAX_DEVICES)
             .doesNotContain(MessageRules.OVEN);
+    }
+
+    //the plugs told at work and cut after it in the same pass share one message (COFFEE and DRYER MACHINE at 15:33 on
+    //2026-11-30); one told cut is never told again
+    @Test
+    void should_tell_the_plugs_at_work_cut_after_it_once_an_episode() {
+        final List<SheddingPlugWatch.PlugView> cut = List.of(
+            plug("COFFEE", PlugState.CUT),
+            plug("DRYER MACHINE", PlugState.CUT),
+            plug("WASHING MACHINE", PlugState.WAITING));
+        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true,
+            Set.of("COFFEE", "DRYER MACHINE", "WASHING MACHINE"), Set.of(), false);
+
+        assertThat(due(told, true, SINCE, cut, List.of(), NOW)).containsExactly(
+            new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_DEVICE_CUT, List.of("COFFEE", "DRYER MACHINE"), NOW));
+        assertThat(due(new ToldEpisode(SINCE, null, false, true, Set.of("COFFEE", "DRYER MACHINE", "WASHING MACHINE"),
+            Set.of("COFFEE", "DRYER MACHINE"), false), true, SINCE, cut, List.of(), NOW)).isEmpty();
+    }
+
+    //a plug cut later is told alone, the ones told before not again
+    @Test
+    void should_tell_a_plug_cut_later_alone() {
+        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true, Set.of("COFFEE", "DRYER MACHINE"),
+            Set.of("COFFEE"), false);
+
+        assertThat(due(told, true, SINCE, List.of(plug("COFFEE", PlugState.CUT), plug("DRYER MACHINE", PlugState.CUT)),
+            List.of(), NOW)).containsExactly(
+            new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_DEVICE_CUT, List.of("DRYER MACHINE"), NOW));
+    }
+
+    //a plug found at work and one told at work cut in the same pass: the running message first
+    @Test
+    void should_tell_the_cut_after_the_plugs_at_work() {
+        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true, Set.of("WASHING MACHINE"), Set.of(), false);
+
+        assertThat(due(told, true, SINCE, List.of(plug("WASHING MACHINE", PlugState.CUT),
+            plug("DRYER MACHINE", PlugState.WAITING)), List.of(), NOW)).containsExactly(
+            new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_DEVICE_RUNNING, List.of("DRYER MACHINE"), NOW),
+            new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_DEVICE_CUT, List.of("WASHING MACHINE"), NOW));
+    }
+
+    //cut at once (the start names it), the off not confirmed yet, switched by hand: no cut message
+    @Test
+    void should_not_tell_a_plug_cut_at_once_not_confirmed_or_by_hand() {
+        final ToldEpisode told = new ToldEpisode(SINCE, null, false, true, Set.of("WASHING MACHINE", "DRYER MACHINE"),
+            Set.of(), false);
+
+        assertThat(due(told, true, SINCE, List.of(plug("KETTLE", PlugState.CUT),
+            plug("WASHING MACHINE", PlugState.CUTTING), plug("DRYER MACHINE", PlugState.BY_HAND)), List.of(), NOW))
+            .isEmpty();
+    }
+
+    //after the end only the end is told, never a plug cut
+    @Test
+    void should_never_tell_a_cut_after_the_end() {
+        final ToldEpisode ended = new ToldEpisode(SINCE, NOW, true, true, Set.of("WASHING MACHINE"), Set.of(), false);
+        final List<SheddingPlugWatch.PlugView> cut = List.of(plug("WASHING MACHINE", PlugState.CUT));
+
+        assertThat(due(ended, false, SINCE, cut, List.of(), NOW.plusMinutes(1))).isEmpty();
+        assertThat(due(ended, false, SINCE, cut, List.of(), NOW.plus(MessageRules.OVER_AFTER))).containsExactly(
+            new SheddingMessage(HouseholdEvent.LOAD_SHEDDING_OVER, List.of(), NOW));
     }
 }

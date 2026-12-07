@@ -44,7 +44,7 @@ import static org.mockito.Mockito.when;
 
 //the messages of the load shedding (HAS-525): nothing before the told messages were read, the start with the plugs cut
 //and those at work, the end once the plugs are given back - each told once, a restart repeating none, a message the
-//broker did not confirm tried again, the SOLAX of the registry their subject
+//broker did not confirm tried again, the SOLAX of the registry their subject; a load cut after its work (HAS-567)
 class SheddingMessageWatchTest {
 
     private static final Inverter SOLAX = new Inverter(134, "SOLAX", null, InverterBrand.SOLAX, "H34B10H0000000", null,
@@ -321,6 +321,36 @@ class SheddingMessageWatchTest {
         when(repository.findOfLatestEpisode()).thenReturn(Flux.just(row(since, "started", List.of("KETTLE")),
             row(since, "running", List.of("WASHING MACHINE", "OVEN"))));
         when(ovenWatch.current()).thenReturn(Optional.of(new OvenReading(OvenReading.State.WORKING, since)));
+
+        pass();
+        pass();
+
+        verify(publisher, never()).publishHousehold(anyString());
+    }
+
+    //a plug told at work and cut after its work (HAS-567): one cut message with the SOLAX as subject, stored, told once
+    @Test
+    void should_tell_a_plug_cut_after_its_work_once() {
+        pass();
+        plugs(PlugState.CUT, PlugState.CUT);
+        pass();
+        pass();
+
+        final JsonNode cut = published(3).get(2);
+        assertThat(cut.get("event").asString()).isEqualTo("load shedding device cut");
+        assertThat(cut.get("subject").asString()).isEqualTo("SOLAX");
+        assertThat(cut.get("reminder").asInt()).isZero();
+        assertThat(cut.get("devices").values()).extracting(JsonNode::asString).containsExactly("WASHING MACHINE");
+        assertThat(stored(3).get(2)).extracting(LoadSheddingMessageEntity::event, LoadSheddingMessageEntity::devices)
+            .containsExactly("cut", "WASHING MACHINE");
+    }
+
+    //a restart during the episode with the cut told: read from its row, not told again
+    @Test
+    void should_not_tell_a_cut_again_after_a_restart() {
+        when(repository.findOfLatestEpisode()).thenReturn(Flux.just(row(since, "started", List.of("KETTLE")),
+            row(since, "running", List.of("WASHING MACHINE")), row(since, "cut", List.of("WASHING MACHINE"))));
+        plugs(PlugState.CUT, PlugState.CUT);
 
         pass();
         pass();

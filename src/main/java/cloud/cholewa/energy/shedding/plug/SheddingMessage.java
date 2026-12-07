@@ -14,11 +14,12 @@ public record SheddingMessage(HouseholdEvent event, List<String> devices, LocalD
         devices = List.copyOf(devices);
     }
 
-    //the wire name of load_shedding_message (V24)
+    //the wire name of load_shedding_message (V24, cut - V26)
     String wire() {
         return switch (event) {
             case LOAD_SHEDDING_STARTED -> LoadSheddingMessageEntity.STARTED;
             case LOAD_SHEDDING_DEVICE_RUNNING -> LoadSheddingMessageEntity.RUNNING;
+            case LOAD_SHEDDING_DEVICE_CUT -> LoadSheddingMessageEntity.CUT;
             case LOAD_SHEDDING_OVER -> LoadSheddingMessageEntity.OVER;
             default -> throw new IllegalArgumentException("Not an event of the load shedding: " + event);
         };

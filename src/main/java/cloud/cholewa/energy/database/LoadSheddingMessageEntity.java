@@ -8,8 +8,8 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 
-//A row of load_shedding_message (V24, HAS-525): one message of the load shedding the broker confirmed, by the start of
-//its episode - the event as its wire name and the plugs it named, one a line
+//A row of load_shedding_message (V24, HAS-525; cut - V26, HAS-567): one message of the load shedding the broker
+//confirmed, by the start of its episode - the event as its wire name and the plugs it named, one a line
 @Table("load_shedding_message")
 public record LoadSheddingMessageEntity(
     @Id Long id,
@@ -21,6 +21,7 @@ public record LoadSheddingMessageEntity(
 
     public static final String STARTED = "started";
     public static final String RUNNING = "running";
+    public static final String CUT = "cut";
     public static final String OVER = "over";
     private static final String SEPARATOR = "\n";
 
