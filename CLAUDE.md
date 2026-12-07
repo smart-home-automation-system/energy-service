@@ -16,7 +16,8 @@ summary (HAS-339), the irradiance forecast (HAS-371) and its judgement and calib
 eLicznik portal (HAS-340), the battery reserve (HAS-494), the grid frequency alert (HAS-503), the history of the voltage, the current and the
 frequency (HAS-506), the outages seen after the fact (HAS-505), the settings of the SOLAX read from its dongle
 (HAS-518), the battery below its reserve (HAS-495), the state of the load shedding (HAS-523), its plugs (HAS-524), its messages to the
-household (HAS-525), the oven read from the Electrolux cloud (HAS-563) and told to the household (HAS-564), and reviews
+household (HAS-525), the oven read from the Electrolux cloud (HAS-563) and told to the household (HAS-564), the loads cut after their work
+told to the household (HAS-567), and reviews
 them in IntelliJ.
 
 ## Role in the system
@@ -45,11 +46,11 @@ them in IntelliJ.
   street of the house and their reminders by SMS; the daily energy summary (HAS-339), an info at 21:30; the grid
   frequency off its band (HAS-503), Discord only; a battery reserve the inverter does not hold (HAS-518) and the battery below its
   reserve (HAS-495), Discord only. In the `household` category (HAS-525, JSON `HouseholdNotification`, worded by
-  notification-service >= 0.16.0): the load shedding started, the loads still at work (the oven among them since HAS-564) and the load
-  shedding over.
+  notification-service >= 0.16.0): the load shedding started, the loads still at work (the oven among them since HAS-564), the loads cut after their work (HAS-567,
+  notification-service >= 0.19.0 words it on Discord only) and the load shedding over.
 - Uses libraries: `cholewa-commons` 2.0.0 since HAS-494 (Boot 4.2.0, `spring-boot-starter-rabbitmq`; 1.14.0 since HAS-340) (the pooled `ConnectionFactory`, the required
   properties, the scheduler pool and `ScheduledPass`, the error contract, `NotificationConnection` and the
-  `...Sms` methods of `NotificationPublisher` - HAS-334), `smart-home-sdk` 1.29.0 since HAS-581 (a no-op bump - the new household events of heating and gate are not published here, both switches over `HouseholdEvent` have a default; 1.27.0 since HAS-523 - the household events of the load shedding are published from HAS-525; the registry is read by
+  `...Sms` methods of `NotificationPublisher` - HAS-334), `smart-home-sdk` 1.30.0 since HAS-567 (`load shedding device cut` published here; 1.29.0 since HAS-581 - a no-op bump - the new household events of heating and gate are not published here, both switches over `HouseholdEvent` have a default; 1.27.0 since HAS-523 - the household events of the load shedding are published from HAS-525; the registry is read by
   `?kind=inverter`; the kind `inverter` and `InverterBinding`, HAS-326),
   `shelly-client` 2.7.0 since HAS-340 **with its beans on** (`ShellyRpcClient`, `ShellyGen1Client`,
   `ShellyMqttDecoder`; pinned by `EnergyServiceApplicationTest`) - 2.3.0 brought `EmStatus`, `EmDataStatus`
@@ -735,6 +736,17 @@ them in IntelliJ.
     `load_shedding_message` like a plug (`ToldEpisode.running`), so a restart repeats nothing. It counts within the 20
     names - beyond them it waits for the next pass. notification-service words it as it words a plug (`Wciąż pracuje:
     OVEN ...`) and needs no change; the recipients are those of HAS-525. Proven by a real outage only.
+  - **A load cut after its work** (HAS-567, `smart-home-sdk` 1.30.0 `load shedding device cut`): a plug told in a
+    running message of the episode and now `cut` - **the off confirmed; `cutting` is not enough** (a plug that stopped
+    answering after its off is never told as cut, unlike the start, which names `cutting` too) - goes into one message
+    with every plug cut in the same pass (`devices`, at most 20, `occurredAt` the pass, `reminder` 0), after the
+    running message of that pass; every plug once an episode (`ToldEpisode.cut`). Never a plug cut at once (the start
+    names it), one that went `by hand`, the oven (never cut) nor anything after the end. Stored as `cut` in
+    `load_shedding_message` (V26 widens its check), so a restart repeats nothing. notification-service >= 0.19.0 words it
+    on Discord only ("Wyłączone po zakończeniu pracy: ..."). **No rollback below 0.31.0 while a `cut` row is in the latest
+    episode**: the older `ToldEpisode.of` refuses the row, the read after the start fails every pass and nothing more is
+    told - delete those rows first. `ToldEpisode.told` and `SheddingMessage.wire` throw on an event that is not of the
+    load shedding (no `default` that reads it as "over" any more). Proven by a real outage only.
 - **The oven during the load shedding** (HAS-563, epic HAS-520, package `shedding.oven`; explored in HAS-528) - what is
   easy to break:
   - **The owner's decision (2026-11-30)**: the Electrolux EOB8S39WZ (3.5 kW) has no plug and none will be fitted; it is

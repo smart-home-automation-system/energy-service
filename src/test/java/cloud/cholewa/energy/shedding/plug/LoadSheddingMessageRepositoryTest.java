@@ -23,7 +23,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 //V24 (HAS-525) in a PostgreSQL in Docker: the messages of the latest episode in their order, the names of the plugs one
-//a line, only the three events; the episode of a start found by it. Without a Docker the test fails
+//a line, only the four events (cut - V26, HAS-567); the episode of a start found by it. Without a Docker the test fails
 @DataR2dbcTest
 @Testcontainers
 @ActiveProfiles("test")
@@ -73,10 +73,12 @@ class LoadSheddingMessageRepositoryTest {
                 List.of("KETTLE", "SAUNA PREHEAT"), NOW)))
             .then(messages.save(LoadSheddingMessageEntity.told(NOW, LoadSheddingMessageEntity.RUNNING, List.of(),
                 NOW.plusMinutes(1))))
+            .then(messages.save(LoadSheddingMessageEntity.told(NOW, LoadSheddingMessageEntity.CUT, List.of("COFFEE"),
+                NOW.plusMinutes(2))))
             .thenMany(messages.findOfLatestEpisode())
             .map(row -> row.event() + " " + row.deviceList())
             .as(StepVerifier::create)
-            .expectNext("started [KETTLE, SAUNA PREHEAT]", "running []")
+            .expectNext("started [KETTLE, SAUNA PREHEAT]", "running []", "cut [COFFEE]")
             .verifyComplete();
     }
 

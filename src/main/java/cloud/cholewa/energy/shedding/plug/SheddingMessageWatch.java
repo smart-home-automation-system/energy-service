@@ -36,7 +36,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 //Tells the household of the load shedding (HAS-525) - the household category of the notification exchange, worded in
 //Polish by notification-service >= 0.16.0 (the start and the loads at work texted to the members at home, the end pushed
-//only). Every 15 s, after the watches of the load shedding and its plugs: MessageRules on the episode, the plugs, the oven
+//only; a load cut after its work - HAS-567, notification-service >= 0.19.0 - on Discord only).
+//Every 15 s, after the watches of the load shedding and its plugs: MessageRules on the episode, the plugs, the oven
 //as OvenWatch last read it in the episode (HAS-564) and what was told of it. The subject is the SOLAX of the registry -
 //the inverter that judges the grid; before the registry was read nothing is told and the messages wait. Each message is cut off after NOTICE_TIMEOUT (two fit in the bound) and
 //never fails the pass; only what the broker confirmed is told - held in memory at once, its row of load_shedding_message
