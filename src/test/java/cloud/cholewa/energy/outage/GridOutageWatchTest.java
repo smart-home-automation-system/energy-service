@@ -15,6 +15,7 @@ import reactor.test.StepVerifier;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static cloud.cholewa.energy.outage.OutageSamples.eps;
@@ -22,15 +23,18 @@ import static cloud.cholewa.energy.outage.OutageSamples.present;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 //the watch of the grid (HAS-334): the open outage read after a start, the row stored before the notifications go out,
-//a failed notification swallowed, the pass bounded
+//a failed notification swallowed and tried again with the next pass (HAS-569), the pass bounded
 class GridOutageWatchTest {
 
     private final SolaxSamples.MovableClock clock = new SolaxSamples.MovableClock();
@@ -44,11 +48,10 @@ class GridOutageWatchTest {
     @BeforeEach
     void setUp() {
         when(repository.findFirstByEndedAtIsNull()).thenReturn(Mono.empty());
+        when(repository.findFirstByInferredIsFalseOrderByStartedAtDesc()).thenReturn(Mono.empty());
         when(repository.save(any())).thenAnswer(call -> {
             final GridOutageEntity row = call.getArgument(0);
-            return Mono.just(row.id() != null ? row : new GridOutageEntity(ids.getAndIncrement(), row.startedAt(),
-                row.endedAt(), row.socAtStart(), row.socAtEnd(), row.lowestSoc(), row.lastRemindedAt(),
-                row.lowSocAlertedAt()));
+            return Mono.just(row.id() != null ? row : row.withId(ids.getAndIncrement()));
         });
         when(publisher.publishAlertSms(anyString())).thenReturn(Mono.empty());
         when(publisher.publishInfoSms(anyString())).thenReturn(Mono.empty());
@@ -150,5 +153,129 @@ class GridOutageWatchTest {
             .expectNoEvent(GridOutageWatch.LIMIT.minusSeconds(1))
             .thenAwait(Duration.ofSeconds(1))
             .verifyComplete();
+    }
+
+    //HAS-569: an alert of the loss the broker did not confirm is tried again with every pass - one attempt a pass,
+    //never a burst - and sent once more after it came back; the row stored as told then
+    @Test
+    void should_alert_the_loss_again_with_every_pass_until_the_broker_confirms_it() {
+        when(publisher.publishAlertSms(anyString()))
+            .thenReturn(Mono.error(new IllegalStateException("broker down")))
+            .thenReturn(Mono.error(new IllegalStateException("broker down")))
+            .thenReturn(Mono.empty());
+
+        pass(eps(64, -2100));
+        pass(eps(64, -2100));
+        pass(eps(64, -2100));
+        assertThat(watch.current().open().lossTold()).isFalse();
+        pass(eps(64, -2100));
+        pass(eps(64, -2100));
+
+        verify(publisher, times(3)).publishAlertSms(startsWith("Grid lost at "));
+        assertThat(watch.current().open().lossTold()).isTrue();
+        verify(repository, atLeastOnce()).save(argThat(GridOutageEntity::lossTold));
+    }
+
+    //the reminder of 2026-11-30: the broker not up yet, the reminder stays due and the next pass sends it once
+    @Test
+    void should_send_a_reminder_the_broker_did_not_confirm_with_the_next_pass_once() {
+        final LocalDateTime startedAt = now().minusHours(2);
+        when(repository.findFirstByEndedAtIsNull()).thenReturn(Mono.just(new GridOutageEntity(7L, startedAt, null,
+            80.0, null, 60.0, now().minusHours(1), null)));
+        when(publisher.publishReminder(anyString()))
+            .thenReturn(Mono.error(new IllegalStateException("broker down")))
+            .thenReturn(Mono.empty());
+
+        pass(eps(58, -2000));
+        final LocalDateTime toldAt = now().truncatedTo(ChronoUnit.MICROS);
+        pass(eps(58, -2000));
+        pass(eps(58, -2000));
+
+        verify(publisher, times(2)).publishReminder(startsWith("Grid still lost since "));
+        assertThat(watch.current().open().lastRemindedAt()).isEqualTo(toldAt);
+        verify(repository).save(argThat(row -> toldAt.equals(row.lastRemindedAt())));
+    }
+
+    //a low battery the broker did not confirm is tried again with the next pass, then told once
+    @Test
+    void should_alert_a_low_battery_again_until_the_broker_confirms_it() {
+        when(repository.findFirstByEndedAtIsNull()).thenReturn(Mono.just(new GridOutageEntity(7L, now().minusHours(2),
+            null, 80.0, null, 25.0, now(), null)));
+        when(publisher.publishAlertSms(anyString()))
+            .thenReturn(Mono.error(new IllegalStateException("broker down")))
+            .thenReturn(Mono.empty());
+
+        pass(eps(19, -2000));
+        assertThat(watch.current().open().lowSocAlertedAt()).isNull();
+        pass(eps(19, -2000));
+        pass(eps(18, -2000));
+
+        verify(publisher, times(2)).publishAlertSms(startsWith("Battery low"));
+        assertThat(watch.current().open().lowSocAlertedAt()).isNotNull();
+    }
+
+    //a return the broker did not confirm is told with the next pass, once, and its row stored as told
+    @Test
+    void should_tell_the_return_again_until_the_broker_confirms_it() {
+        when(publisher.publishInfoSms(anyString()))
+            .thenReturn(Mono.error(new IllegalStateException("broker down")))
+            .thenReturn(Mono.empty());
+
+        pass(eps(64, -2100));
+        pass(eps(64, -2100));
+        pass(present(60, 0));
+        pass(present(60, 0));
+        assertThat(watch.current().untoldEnd()).isNotNull();
+        pass(present(60, 0));
+        pass(present(60, 0));
+
+        verify(publisher, times(2)).publishInfoSms(startsWith("Grid back at "));
+        assertThat(watch.current().untoldEnd()).isNull();
+        verify(repository).save(argThat(row -> row.endedAt() != null && row.endTold() && row.id() == 1L));
+    }
+
+    //a restart before the return was told: the latest live row, closed with its return not told, is told once
+    @Test
+    void should_tell_a_return_not_told_before_a_start() {
+        final GridOutageEntity end = GridOutageEntity.opened(now().minusHours(1), 70.0, now().minusHours(1))
+            .withLossTold(now().minusHours(1)).closed(now().minusMinutes(1), 50.0).withId(7L);
+        when(repository.findFirstByInferredIsFalseOrderByStartedAtDesc()).thenReturn(Mono.just(end));
+
+        pass(present(50, 0));
+        pass(present(50, 0));
+
+        verify(publisher, times(1)).publishInfoSms(startsWith("Grid back at "));
+        verify(repository).save(end.withEndTold());
+    }
+
+    //the latest live row told whole: nothing to tell after a start
+    @Test
+    void should_tell_nothing_after_a_start_when_the_latest_return_was_told() {
+        final GridOutageEntity end = new GridOutageEntity(7L, now().minusHours(1), now().minusMinutes(1), 70.0, 50.0,
+            50.0, now().minusHours(1), null);
+        when(repository.findFirstByInferredIsFalseOrderByStartedAtDesc()).thenReturn(Mono.just(end));
+
+        pass(present(50, 0));
+
+        verify(publisher, never()).publishInfoSms(anyString());
+        assertThat(watch.current().untoldEnd()).isNull();
+    }
+
+    //a broker that takes the connection and never confirms: the low battery and the reminder, both due, time out within
+    //the bound and the row of the pass is still stored before it ends (HAS-569)
+    @Test
+    void should_store_the_row_within_the_bound_while_the_broker_never_confirms() {
+        when(repository.findFirstByEndedAtIsNull()).thenReturn(Mono.just(new GridOutageEntity(7L, now().minusHours(2),
+            null, 80.0, null, 25.0, now().minusHours(1), null)));
+        when(publisher.publishAlertSms(anyString())).thenReturn(Mono.never());
+        when(publisher.publishReminder(anyString())).thenReturn(Mono.never());
+        when(solaxTracker.current()).thenReturn(new SolaxState(134L, eps(19, -2000), now(), true));
+
+        StepVerifier.withVirtualTime(watch::watch)
+            .expectSubscription()
+            .thenAwait(GridOutageWatch.NOTICE_TIMEOUT.multipliedBy(2))
+            .verifyComplete();
+
+        verify(repository).save(argThat(row -> row.lowestSoc() == 19.0 && row.lowSocAlertedAt() == null));
     }
 }

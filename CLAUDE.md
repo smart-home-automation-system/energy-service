@@ -9,7 +9,7 @@ repository map and working rules come from the workspace-level context
 (`organization-repository/claude/organization.md`). The user writes the code in this
 repository themselves; Claude's default role here is analysis, code review and security
 review - the owner had Claude implement the scaffold (HAS-325), the grid meter (HAS-327), the
-SOLAX (HAS-328), the outages of the grid (HAS-334), the monitor of the sources (HAS-332), the SolaX cloud (HAS-329),
+SOLAX (HAS-328), the outages of the grid (HAS-334, told only once confirmed - HAS-569), the monitor of the sources (HAS-332), the SolaX cloud (HAS-329),
 the SOFAR (HAS-330), the balance, history and days (HAS-331), the production watch (HAS-333), the planned outages of
 Tauron (HAS-337), the charge of the battery (HAS-336) and its automation before an outage (HAS-338), the daily energy
 summary (HAS-339), the irradiance forecast (HAS-371) and its judgement and calibration (HAS-372), the readings of the
@@ -186,14 +186,31 @@ them in IntelliJ.
     (the /code-review of HAS-334: the database is managed, outside the house, and must not hold an alert back): the
     decision is held at once, the notifications sent, then the row stored - one the database does not take stays in
     `GridWatch.unsaved` and is tried with every pass, the newest row of an outage replacing an older one (it holds
-    everything), the open outage taking its id once stored. Each notification is cut off after 6 s (two fit in the
-    bound) and swallowed with its text at ERROR - stored as reminded all the same, the next reminder an hour later.
-    A low battery already at the loss gets no second SMS (the alert of the loss tells the SOC). `/status` answers the
+    everything), the open outage taking its id once stored. Each notification is cut off after 5 s (6 s until HAS-569:
+    two now fit in 10 s, leaving 4 s of the bound to the store while the broker hangs) and swallowed with its text at ERROR.
+    **Told only once the broker confirmed it** (HAS-569 - on 2026-11-30 the reminder of 14:44 was lost: RabbitMQ was
+    not up yet after the power loss, `lastRemindedAt` had been moved before the publish and the next reminder came an
+    hour later): the decision opens and closes an outage at once, but what a notice marks is marked by
+    `OutageRules.told` only after `NotificationPublisher` completed (correlated confirm, no return) - the loss
+    (`loss_told`, `last_reminded_at` moved to then: the reminders count from the alert that got through), the low
+    battery (`low_soc_alerted_at`), the reminder (`last_reminded_at`), the return (`end_told`). A notice not
+    confirmed is decided again with the next pass, worded with the reading then - at most two attempts a pass (the
+    return, the loss, or the low battery and the reminder: those two wait for the loss to be told), so the broker down
+    costs one attempt a pass and its return one message, never a backlog. A notice that timed out but was delivered
+    late is sent again - rather twice than never. A low battery at the time the loss is told gets no second SMS
+    (`LOSS_LOW_SOC`: the alert of the loss tells the SOC). The marked row becomes `unsaved` and is stored after the
+    notices of the pass; an outage closed is held as `GridWatch.untoldEnd` until its return is told (dropped by a new
+    loss - its alert tells more), and takes the id of the closed row once stored, so the told row is an update. `/status` answers the
     grid `null` while the SOLAX is stale (an open outage stays `lost`). An answer of the dongle shorter than 170
     words reads as before, without the grid point (`gridPoint` null - not known). Loss, low battery, return:
     `publishAlertSms` / `publishInfoSms`; the reminder `publishReminder` (no SMS).
   - `grid_outage` (V4) holds at most one open row (partial unique index `grid_outage_one_open`, checked on the
     rehearsal); `last_reminded_at` and `low_soc_alerted_at` are there so that a restart neither repeats nor forgets.
+    `loss_told` / `end_told` (V27, HAS-569, `TRUE` by default - the rows before and the rows of an older version count
+    as told): a live row opens with neither and closes with `end_told` false. After a start the open row tells its loss
+    again while `loss_told` is false; with none open the latest live row (`findFirstByInferredIsFalseOrderByStartedAtDesc`)
+    closed with `end_told` false is held as `untoldEnd` and its return told. A rollback below 0.32.0 is safe: the older
+    version ignores both columns (it takes an untold loss for told by its `last_reminded_at`).
   - **The limit**: with the battery empty or the inverter off the service is down with the house - an outage is
     told live only while the inverter runs. **An outage that began and ended while the cluster was down is seen after
     the fact since HAS-505** (below).

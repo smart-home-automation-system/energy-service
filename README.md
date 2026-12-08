@@ -141,7 +141,12 @@ cluster runs in the house.
   loss, the low battery and the return are marked for an SMS (`publishAlertSms` / `publishInfoSms` of
   `cholewa-commons` 1.13.0), the reminder is Discord only. The alert does not wait for the database (a managed
   one, outside the house): a row it does not take is stored with a later pass. One alert of a low battery an outage,
-  none when it was low at the loss already.
+  none when it was low when the loss was told.
+- **Told only once the broker confirmed it** (HAS-569): a notice the broker did not take - the loss, the low battery,
+  a reminder or the return - is not marked as told and is sent again with the next pass (every 15 s, each attempt cut
+  off after 5 s), worded with the reading then: one attempt a pass while the broker is down, one message once it is
+  back. The low battery and the reminders wait for the loss to be told; the reminders count from it. What was told is
+  in `grid_outage` (`loss_told`, `end_told` - V27), so a restart in between still tells it.
 - **A restart during an outage keeps its row**: the open outage is read from the database before anything is
   decided, and the reads of the SOLAX close it when the grid is back.
 - **The limit**: with the battery empty, or the inverter off, the service is down with the house - an outage is
