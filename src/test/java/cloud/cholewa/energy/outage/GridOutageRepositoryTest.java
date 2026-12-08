@@ -20,6 +20,8 @@ import reactor.test.StepVerifier;
 
 import java.time.LocalDateTime;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 
 //V19 (HAS-505) in a PostgreSQL in Docker: a row of the live watch is not inferred, one seen after the fact is; the
 //overlap of a range with the outages stored, an open one included; the one row of the meter. Without a Docker the
@@ -70,6 +72,27 @@ class GridOutageRepositoryTest {
             .as(StepVerifier::create)
             .expectNext(false, true)
             .verifyComplete();
+    }
+
+    //V27 (HAS-569): what was told is stored, and the latest live row is found past an inferred one started later
+    @Test
+    void should_store_what_was_told_and_find_the_latest_live_row() {
+        final GridOutageEntity first = GridOutageEntity.opened(T0, 64.0, T0).withLossTold(T0).closed(T0.plusMinutes(5), 60.0)
+            .withEndTold();
+        final GridOutageEntity latest = GridOutageEntity.opened(T0.plusHours(1), 50.0, T0.plusHours(1))
+            .closed(T0.plusHours(2), 45.0);
+        outages.save(first)
+            .then(outages.save(latest))
+            .then(outages.save(GridOutageEntity.inferred(T0.plusDays(1), T0.plusDays(1).plusMinutes(1), T0.plusDays(2))))
+            .then(outages.findFirstByInferredIsFalseOrderByStartedAtDesc())
+            .as(StepVerifier::create)
+            .assertNext(row -> {
+                assertThat(row.startedAt()).isEqualTo(T0.plusHours(1));
+                assertThat(row.lossTold()).isFalse();
+                assertThat(row.endTold()).isFalse();
+            })
+            .verifyComplete();
+        outages.findFirstByEndedAtIsNull().as(StepVerifier::create).verifyComplete();
     }
 
     @Test

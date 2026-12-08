@@ -12,6 +12,9 @@ public interface GridOutageRepository extends ReactiveCrudRepository<GridOutageE
     //the outage that lasts - at most one (the partial unique index of V4)
     Mono<GridOutageEntity> findFirstByEndedAtIsNull();
 
+    //the latest outage the live watch stored - read after a start for a return not told yet (HAS-569)
+    Mono<GridOutageEntity> findFirstByInferredIsFalseOrderByStartedAtDesc();
+
     //the outages that started in [from, to), the oldest first
     Flux<GridOutageEntity> findByStartedAtGreaterThanEqualAndStartedAtLessThanOrderByStartedAt(
         LocalDateTime from, LocalDateTime to);
