@@ -10,6 +10,7 @@ import cloud.cholewa.energy.solax.WorkMode;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.time.LocalTime;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -22,9 +23,11 @@ class ReserveFloorRulesTest {
     private static final LocalDateTime NINE = LocalDateTime.of(2026, 11, 26, 9, 0);
     private static final ReserveFloorProperties PROPERTIES = new ReserveFloorProperties(Duration.ofMinutes(10),
         Duration.ofHours(1));
-    private static final SolaxSettings LOW_FLOOR = new SolaxSettings(161, WorkMode.BACK_UP, 75, 80);
-    private static final SolaxSettings HELD = new SolaxSettings(161, WorkMode.BACK_UP, 80, 80);
-    private static final SolaxSettings FEED_IN = new SolaxSettings(164, WorkMode.FEED_IN_PRIORITY, 75, 80);
+    private static final LocalTime NO_WINDOW = LocalTime.MIDNIGHT;
+    private static final SolaxSettings WINDOW = new SolaxSettings(161, WorkMode.BACK_UP, 80, 80, LocalTime.of(23, 59));
+    private static final SolaxSettings LOW_FLOOR = new SolaxSettings(161, WorkMode.BACK_UP, 75, 80, NO_WINDOW);
+    private static final SolaxSettings HELD = new SolaxSettings(161, WorkMode.BACK_UP, 80, 80, NO_WINDOW);
+    private static final SolaxSettings FEED_IN = new SolaxSettings(164, WorkMode.FEED_IN_PRIORITY, 75, 80, NO_WINDOW);
     private static final Seen WRONG = new Seen(View.WRONG, 80, LOW_FLOOR);
 
     private static SourceAlertEntity open(final LocalDateTime lastToldAt) {
@@ -39,22 +42,24 @@ class ReserveFloorRulesTest {
     void should_see_a_min_soc_below_the_level_as_wrong_and_one_at_it_or_above_as_fine() {
         assertThat(see(true, true, LOW_FLOOR)).isEqualTo(WRONG);
         assertThat(see(true, true, HELD)).isEqualTo(new Seen(View.FINE, 80, HELD));
-        assertThat(see(true, true, new SolaxSettings(161, WorkMode.BACK_UP, 85, 85)).view()).isEqualTo(View.FINE);
+        assertThat(see(true, true, new SolaxSettings(161, WorkMode.BACK_UP, 85, 85, NO_WINDOW)).view()).isEqualTo(View.FINE);
     }
 
     //the percentages of Back Up are stored whatever mode runs: out of Back Up no reserve is held, whatever they say
     @Test
     void should_see_any_work_mode_but_back_up_as_wrong() {
         assertThat(see(true, true, FEED_IN)).isEqualTo(new Seen(View.WRONG, 80, FEED_IN));
-        assertThat(see(true, true, new SolaxSettings(160, WorkMode.SELF_USE, 80, 80)).view()).isEqualTo(View.WRONG);
-        assertThat(see(true, true, new SolaxSettings(163, WorkMode.OTHER, 80, 80)).view()).isEqualTo(View.WRONG);
+        assertThat(see(true, true, new SolaxSettings(160, WorkMode.SELF_USE, 80, 80, NO_WINDOW)).view())
+            .isEqualTo(View.WRONG);
+        assertThat(see(true, true, new SolaxSettings(163, WorkMode.OTHER, 80, 80, NO_WINDOW)).view())
+            .isEqualTo(View.WRONG);
     }
 
     @Test
     void should_not_judge_what_is_not_known_or_not_written_yet() {
         assertThat(see(true, true, null).view()).isEqualTo(View.NOT_JUDGED);
         assertThat(see(true, false, LOW_FLOOR).view()).isEqualTo(View.NOT_JUDGED);
-        assertThat(see(true, true, new SolaxSettings(161, WorkMode.BACK_UP, null, 80)).view())
+        assertThat(see(true, true, new SolaxSettings(161, WorkMode.BACK_UP, null, 80, NO_WINDOW)).view())
             .isEqualTo(View.NOT_JUDGED);
     }
 
@@ -70,7 +75,7 @@ class ReserveFloorRulesTest {
         assertThat(ReserveFloorRules.floorBelowLevel(true, 80, Optional.of(HELD))).isFalse();
         assertThat(ReserveFloorRules.floorBelowLevel(true, 80, Optional.empty())).isNull();
         assertThat(ReserveFloorRules.floorBelowLevel(true, 80,
-            Optional.of(new SolaxSettings(161, WorkMode.BACK_UP, null, 80)))).isNull();
+            Optional.of(new SolaxSettings(161, WorkMode.BACK_UP, null, 80, NO_WINDOW)))).isNull();
         assertThat(ReserveFloorRules.floorBelowLevel(false, 80, Optional.of(LOW_FLOOR))).isFalse();
         assertThat(ReserveFloorRules.floorBelowLevel(false, 80, Optional.empty())).isFalse();
     }
@@ -96,6 +101,35 @@ class ReserveFloorRulesTest {
         assertThat(outcome.text()).isEqualTo("The battery reserve of 80 % is held only down to 75 %: the Min SoC of the "
             + "Back Up mode of the SOLAX is 75 % since 09:00. The inverter never raises it by itself and the service "
             + "cannot: set Min SoC to 80 % by hand in the SolaX application or SolaxCloud.");
+    }
+
+    //HAS-586: the floor held, but the charge window on - the battery is never used above the floor
+    @Test
+    void should_see_a_charge_window_as_wrong_and_none_or_one_not_known_as_fine() {
+        assertThat(see(true, true, WINDOW)).isEqualTo(new Seen(View.WRONG, 80, WINDOW));
+        assertThat(see(true, true, new SolaxSettings(161, WorkMode.BACK_UP, 80, 80, null)).view())
+            .isEqualTo(View.FINE);
+    }
+
+    @Test
+    void should_warn_of_a_charge_window_naming_its_end_and_what_to_do() {
+        final Outcome outcome = ReserveFloorRules.decide(new Seen(View.WRONG, 80, WINDOW), Optional.empty(), NINE,
+            PROPERTIES, NINE.plusMinutes(10));
+
+        assertThat(outcome.notice()).contains(Notice.WARNING);
+        assertThat(outcome.text()).isEqualTo("The battery of the reserve of 80 % is never used above it: the Back Up "
+            + "mode of the SOLAX charges from the grid until 23:59 since 09:00. Set the charge window of Back Up to "
+            + "00:00 - 00:00 in the SolaX application or SolaxCloud, or switch the reserve off and on in the dashboard.");
+    }
+
+    //a low floor is told first - the window is the second cause
+    @Test
+    void should_tell_a_low_floor_before_a_charge_window() {
+        final SolaxSettings both = new SolaxSettings(161, WorkMode.BACK_UP, 75, 80, LocalTime.of(23, 59));
+        final Outcome outcome = ReserveFloorRules.decide(new Seen(View.WRONG, 80, both), Optional.empty(), NINE,
+            PROPERTIES, NINE.plusMinutes(10));
+
+        assertThat(outcome.text()).startsWith("The battery reserve of 80 % is held only down to 75 %");
     }
 
     @Test
@@ -148,7 +182,7 @@ class ReserveFloorRulesTest {
         assertThat(outcome.row()).contains(new SourceAlertEntity(9L, "solax", "reserve", NINE, NINE.plusMinutes(10),
             NINE.plusMinutes(72), null));
         assertThat(outcome.text()).isEqualTo("The SOLAX holds the battery reserve of 80 % again: Back Up with Min SoC "
-            + "80 % - not held from 09:00 to 10:12 (1 h 12 min).");
+            + "80 %, no charge window - not held from 09:00 to 10:12 (1 h 12 min).");
     }
 
     @Test

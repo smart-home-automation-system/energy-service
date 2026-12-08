@@ -14,6 +14,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.time.Duration;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,9 +36,11 @@ import static org.mockito.Mockito.when;
 //answers of them
 class ReserveFloorWatchTest {
 
-    private static final SolaxSettings LOW_FLOOR = new SolaxSettings(161, WorkMode.BACK_UP, 75, 80);
-    private static final SolaxSettings HELD = new SolaxSettings(161, WorkMode.BACK_UP, 80, 80);
-    private static final SolaxSettings SELF_USE = new SolaxSettings(160, WorkMode.SELF_USE, 75, 80);
+    private static final LocalTime NO_WINDOW = LocalTime.MIDNIGHT;
+    private static final SolaxSettings WINDOW = new SolaxSettings(161, WorkMode.BACK_UP, 80, 80, LocalTime.of(23, 59));
+    private static final SolaxSettings LOW_FLOOR = new SolaxSettings(161, WorkMode.BACK_UP, 75, 80, NO_WINDOW);
+    private static final SolaxSettings HELD = new SolaxSettings(161, WorkMode.BACK_UP, 80, 80, NO_WINDOW);
+    private static final SolaxSettings SELF_USE = new SolaxSettings(160, WorkMode.SELF_USE, 75, 80, NO_WINDOW);
 
     private final ChargeFixture fixture = new ChargeFixture();
     private final SourceAlertRepository alerts = mock(SourceAlertRepository.class);
@@ -94,6 +97,21 @@ class ReserveFloorWatchTest {
         verify(fixture.publisher, times(1)).publishReminder(contains("is held only down to 75 %"));
         assertThat(rows).containsExactly(new SourceAlertEntity(9L, "solax", "reserve", NOW, NOW.plusMinutes(10), null,
             null));
+    }
+
+    //HAS-586: the reserve with its charge window on for ten minutes - the battery never used above the floor; the
+    //window gone, the return told
+    @Test
+    void should_warn_of_a_charge_window_after_ten_minutes_and_tell_once_it_is_gone() {
+        minutesOf(10, WINDOW);
+        verify(fixture.publisher, never()).publishReminder(anyString());
+
+        minutesOf(1, WINDOW);
+        verify(fixture.publisher, times(1)).publishReminder(contains("charges from the grid until 23:59"));
+
+        minutesOf(1, HELD);
+
+        verify(fixture.publisher).publishInfo(contains("Back Up with Min SoC 80 %, no charge window"));
     }
 
     @Test
@@ -241,7 +259,8 @@ class ReserveFloorWatchTest {
 
         fixture.reserve.settings().as(StepVerifier::create)
             .assertNext(reply -> {
-                assertThat(reply.inverter()).isEqualTo(new InverterSettingsReply("back up", 75, 80, NOW));
+                assertThat(reply.inverter())
+                    .isEqualTo(new InverterSettingsReply("back up", 75, 80, NOW, LocalTime.MIDNIGHT));
                 assertThat(reply.floorBelowLevel()).isTrue();
             })
             .verifyComplete();

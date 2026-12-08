@@ -11,6 +11,8 @@ import reactor.test.StepVerifier;
 
 import java.io.IOException;
 
+import java.time.LocalTime;
+
 import static cloud.cholewa.energy.solax.SolaxSamples.EVENING;
 import static cloud.cholewa.energy.solax.SolaxSamples.JSON;
 import static cloud.cholewa.energy.solax.SolaxSamples.sample;
@@ -18,6 +20,8 @@ import static cloud.cholewa.energy.solax.SolaxSamples.solax;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SolaxClientTest {
+
+    private static final LocalTime LATE = LocalTime.of(23, 59);
 
     private MockWebServer server;
     private SolaxClient client;
@@ -97,7 +101,7 @@ class SolaxClientTest {
         server.enqueue(html(sample(SetDataTest.BACK_UP)));
 
         client.readSetData(solax(address())).as(StepVerifier::create)
-            .expectNext(new SolaxSettings(161, WorkMode.BACK_UP, 80, 80))
+            .expectNext(new SolaxSettings(161, WorkMode.BACK_UP, 80, 80, LATE))
             .verifyComplete();
 
         final RecordedRequest request = server.takeRequest();

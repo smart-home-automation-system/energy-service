@@ -2,6 +2,7 @@ package cloud.cholewa.energy.time;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -16,6 +17,10 @@ public final class HouseTimes {
     }
 
     public static String hour(final LocalDateTime time) {
+        return HOUR.format(time);
+    }
+
+    public static String hour(final LocalTime time) {
         return HOUR.format(time);
     }
 

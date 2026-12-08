@@ -3,6 +3,7 @@ package cloud.cholewa.energy.charge;
 import cloud.cholewa.energy.database.BatteryChargeRunEntity;
 import cloud.cholewa.energy.time.HouseTimes;
 
+import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -36,6 +37,12 @@ final class ChargeMessages {
             + "); the inverter set back to " + base.reserveLevel()
                 .map(level -> "the battery reserve of " + level + " % (Back Up).")
                 .orElse("Self Use.");
+    }
+
+    //a top-up to the reserve the service did not start (HAS-586): why, and when it is tried again
+    static String topUpNotStarted(final int level, final Double soc, final String why, final LocalDateTime retryAt) {
+        return "Battery top-up to the reserve of " + level + " % not started at " + soc(soc) + ": " + why
+            + " - tried again at " + HouseTimes.hour(retryAt) + ".";
     }
 
     private static String reason(final BatteryChargeRunEntity run) {

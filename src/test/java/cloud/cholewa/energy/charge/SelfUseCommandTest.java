@@ -47,14 +47,15 @@ class SelfUseCommandTest {
                  "chargeStartTimePeriod1":"00:00","chargeEndTimePeriod1":"00:00","enableTimePeriod2":0}"""));
     }
 
-    //HAS-494: the floor and the grid charge limit at the level, the grid charging all day, the discharge of the baseline
+    //HAS-494: the floor and the grid charge limit at the level, the discharge of the baseline; HAS-586: no charge window
+    //(00:00 - 00:00) - the all-day window kept the battery full, the write without it of 2026-12-08 let the house use it
     @Test
-    void should_hold_the_reserve_with_the_floor_and_an_all_day_grid_charge() {
+    void should_hold_the_reserve_with_the_floor_and_no_charge_window() {
         assertThat(SelfUseCommand.standing(SolaxSamples.JSON, "H1", RESERVE_80))
             .isEqualTo(SolaxSamples.JSON.readTree("""
                 {"snList":["H1"],"businessType":1,"minSoc":80,"dischargeStartTimePeriod1":"00:00",
                  "dischargeEndTimePeriod1":"23:59","chargeFromGridEnable":1,"chargeUpperSoc":80,
-                 "chargeStartTimePeriod1":"00:00","chargeEndTimePeriod1":"23:59","enableTimePeriod2":0}"""));
+                 "chargeStartTimePeriod1":"00:00","chargeEndTimePeriod1":"00:00","enableTimePeriod2":0}"""));
     }
 
     //HAS-494: a charge while the reserve holds keeps its floor

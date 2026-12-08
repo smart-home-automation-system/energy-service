@@ -58,7 +58,7 @@ public class EnergyStatusService {
     //the settings of the SOLAX in the words of the API - of the battery reserve too
     public static InverterSettingsReply inverter(final SolaxSettingsTracker.Read read) {
         return new InverterSettingsReply(read.settings().workMode().wireName(), read.settings().backUpMinSoc(),
-            read.settings().backUpChargeTo(), read.readAt());
+            read.settings().backUpChargeTo(), read.readAt(), read.settings().chargeWindowEnd());
     }
 
     public Mono<List<SourceStatusReply>> status() {

@@ -266,6 +266,12 @@ energy:
       tolerance: 5
       warn-after: PT30M
       reminder-every: PT1H
+    # the top-up of the battery to its reserve (HAS-586): below the level less soc.tolerance for after, with the grid
+    # present and no charge going on, it is charged from the grid to the level; a top-up that did not end by its
+    # target (failed, cancelled, its window over), or a start refused, waits retry-after (a bare number is minutes)
+    top-up:
+      after: PT10M
+      retry-after: PT30M
   # the automatic charge before a planned outage (HAS-478): a failed run is tried again after the pause, at most so often
   automation:
     max-attempts: 3

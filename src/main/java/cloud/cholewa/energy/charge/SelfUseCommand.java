@@ -15,7 +15,10 @@ import java.util.Locale;
 //window of the run; a window across midnight runs to 23:59 in period 1 and on from 00:00 in period 2 (checked on the
 //first real run). The standing base (HAS-494) is the baseline the owner runs - its grid charge, no charge window
 //(00:00 - 00:00), its discharge window, period 2 off - or the battery reserve: the floor and the grid charge limit at the
-//level, the grid charging all day (00:00 - 23:59); the reserve is sent as the Back Up work mode, which takes the same body
+//level, sent as the Back Up work mode, which takes the same body. Neither has a charge window since HAS-586: with the
+//reserve charging all day (00:00 - 23:59) the inverter never discharged the battery above its floor - the panels filled
+//it and it stayed full while the house took from the grid (the first write without it, 2026-12-08: the battery gave
+//1.66 kW to the house within 16 s). The top-up below the reserve is a charge of the service (ReserveTopUpWatch)
 final class SelfUseCommand {
 
     private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
@@ -49,7 +52,7 @@ final class SelfUseCommand {
             .put("chargeFromGridEnable", base.chargeFromGrid() ? 1 : 0)
             .put("chargeUpperSoc", base.chargeUpperSoc())
             .put("chargeStartTimePeriod1", MIDNIGHT)
-            .put("chargeEndTimePeriod1", base.chargeAllDay() ? LAST_MINUTE : MIDNIGHT)
+            .put("chargeEndTimePeriod1", MIDNIGHT)
             .put(PERIOD_2, 0);
     }
 

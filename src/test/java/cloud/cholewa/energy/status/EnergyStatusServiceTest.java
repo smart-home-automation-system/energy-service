@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -70,12 +71,13 @@ class EnergyStatusServiceTest {
             .verifyComplete();
 
         when(settingsTracker.current()).thenReturn(Optional.of(new SolaxSettingsTracker.Read(
-            new SolaxSettings(164, WorkMode.FEED_IN_PRIORITY, 75, 80), LocalDateTime.of(2026, 11, 26, 9, 6))));
+            new SolaxSettings(164, WorkMode.FEED_IN_PRIORITY, 75, 80, LocalTime.of(23, 59)),
+            LocalDateTime.of(2026, 11, 26, 9, 6))));
 
         energyStatusService.reply()
             .as(StepVerifier::create)
             .assertNext(reply -> assertThat(reply.inverter()).isEqualTo(new InverterSettingsReply(
-                "feed-in priority", 75, 80, LocalDateTime.of(2026, 11, 26, 9, 6))))
+                "feed-in priority", 75, 80, LocalDateTime.of(2026, 11, 26, 9, 6), LocalTime.of(23, 59))))
             .verifyComplete();
     }
 

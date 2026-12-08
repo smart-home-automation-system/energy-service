@@ -20,6 +20,9 @@ public final class ChargeRules {
 
     static final String DASHBOARD = "dashboard";
     static final String AUTOMATION = "automation";
+    //the top-up of the battery to its reserve by the service itself (HAS-586) - never asked through the API
+    static final String RESERVE = "reserve";
+    //the sources a charge may be asked with through the API
     static final Set<String> SOURCES = Set.of(DASHBOARD, AUTOMATION);
     static final int LOWEST_TARGET = 10;
     static final int HIGHEST_TARGET = 100;
@@ -36,12 +39,17 @@ public final class ChargeRules {
     record Window(LocalDateTime start, LocalDateTime end) {
     }
 
+    //a charge asked through the API: its target and its source
     static void check(final int targetSoc, final String source) {
-        if (targetSoc < LOWEST_TARGET || targetSoc > HIGHEST_TARGET) {
-            throw EnergyException.invalidCharge("targetSoc must be between " + LOWEST_TARGET + " and " + HIGHEST_TARGET);
-        }
+        checkTarget(targetSoc);
         if (!SOURCES.contains(source)) {
             throw EnergyException.invalidCharge("source must be dashboard or automation");
+        }
+    }
+
+    static void checkTarget(final int targetSoc) {
+        if (targetSoc < LOWEST_TARGET || targetSoc > HIGHEST_TARGET) {
+            throw EnergyException.invalidCharge("targetSoc must be between " + LOWEST_TARGET + " and " + HIGHEST_TARGET);
         }
     }
 
