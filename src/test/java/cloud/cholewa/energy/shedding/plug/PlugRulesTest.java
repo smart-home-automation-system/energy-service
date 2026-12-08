@@ -101,10 +101,11 @@ class PlugRulesTest {
         assertThat(PlugRules.needsRead(PlugHeld.NONE, true)).isTrue();
         assertThat(PlugRules.needsRead(in(PlugState.WAITING), true)).isTrue();
         assertThat(PlugRules.needsRead(in(PlugState.CUT), true)).isTrue();
-        assertThat(PlugRules.needsRead(in(PlugState.OFF_BEFORE), true)).isFalse();
+        assertThat(PlugRules.needsRead(in(PlugState.OFF_BEFORE), true)).isTrue();
         assertThat(PlugRules.needsRead(in(PlugState.BY_HAND), true)).isFalse();
 
         assertThat(PlugRules.needsRead(PlugHeld.NONE, false)).isFalse();
+        assertThat(PlugRules.needsRead(in(PlugState.OFF_BEFORE), false)).isFalse();
         assertThat(PlugRules.needsRead(in(PlugState.WAITING), false)).isFalse();
         assertThat(PlugRules.needsRead(in(PlugState.CUT), false)).isTrue();
         assertThat(PlugRules.needsRead(in(PlugState.CUTTING), false)).isTrue();
@@ -157,5 +158,152 @@ class PlugRulesTest {
         assertThat(after(notGivenBack, OFF).command()).isNull();
         assertThat(PlugRules.decide(KETTLE, notGivenBack, OFF, false, NOW.plusMinutes(1), AGAIN_AFTER).command())
             .isEqualTo(PlugRules.Command.ON);
+    }
+
+    //HAS-568: what a plug says switched it - init after a power-on of a Gen2+, a hand source, none at all; a Gen1 reads
+    //input after a power-on as after its button, so its uptime against the time of its state tells (in() is an hour ago)
+    private static final PlugReading INIT = new PlugReading(true, 0.0, "init", null);
+    private static final PlugReading BUTTON = new PlugReading(true, 0.0, "button", null);
+    private static final PlugReading NO_SOURCE = new PlugReading(true, 0.0, null, null);
+    private static final PlugReading GEN1_RESTARTED = new PlugReading(true, null, "input", Duration.ofMinutes(10));
+    private static final PlugReading GEN1_BY_HAND = new PlugReading(true, null, "input", Duration.ofHours(2));
+    private static final PlugReading GEN1_NO_UPTIME = new PlugReading(true, null, "input", null);
+
+    @Test
+    void should_tell_a_power_on_by_init_or_by_a_gen1_started_after_its_state() {
+        assertThat(PlugRules.poweredOn(in(PlugState.CUT), INIT, NOW)).isTrue();
+        assertThat(PlugRules.poweredOn(in(PlugState.CUT), BUTTON, NOW)).isFalse();
+        assertThat(PlugRules.poweredOn(in(PlugState.CUT), NO_SOURCE, NOW)).isFalse();
+        assertThat(PlugRules.poweredOn(in(PlugState.CUT), GEN1_RESTARTED, NOW)).isTrue();
+        assertThat(PlugRules.poweredOn(in(PlugState.CUT), GEN1_BY_HAND, NOW)).isFalse();
+        assertThat(PlugRules.poweredOn(in(PlugState.CUT), GEN1_NO_UPTIME, NOW)).isFalse();
+        // started exactly when the state was taken is not after it
+        assertThat(PlugRules.poweredOn(in(PlugState.CUT), new PlugReading(true, null, "input", Duration.ofHours(1)),
+            NOW)).isFalse();
+        assertThat(PlugRules.poweredOn(PlugHeld.NONE, GEN1_RESTARTED, NOW)).isFalse();
+    }
+
+    @Test
+    void should_cut_again_a_cut_plug_that_came_back_on_by_its_own_power_on() {
+        for (final PlugReading reading : new PlugReading[] {INIT, GEN1_RESTARTED}) {
+            final PlugRules.Decision decision = during(KETTLE, in(PlugState.CUT), reading, NOW);
+
+            assertThat(decision.command()).isEqualTo(PlugRules.Command.OFF);
+            assertThat(decision.afterPowerOn()).isTrue();
+            assertThat(decision.next().state()).isEqualTo(PlugState.CUT);
+            assertThat(PlugRules.beforeCommand(decision, NOW).state()).isEqualTo(PlugState.CUTTING);
+        }
+    }
+
+    @Test
+    void should_leave_a_cut_plug_switched_on_by_hand_or_without_a_source() {
+        for (final PlugReading reading : new PlugReading[] {BUTTON, NO_SOURCE, GEN1_BY_HAND, GEN1_NO_UPTIME}) {
+            final PlugRules.Decision decision = during(KETTLE, in(PlugState.CUT), reading, NOW);
+
+            assertThat(decision.command()).isNull();
+            assertThat(decision.next().state()).isEqualTo(PlugState.BY_HAND);
+        }
+    }
+
+    //an off not confirmed is sent again whatever switched the plug on; only a power-on is logged as one
+    @Test
+    void should_cut_a_cutting_plug_read_on_whatever_its_source() {
+        assertThat(during(KETTLE, in(PlugState.CUTTING), INIT, NOW).afterPowerOn()).isTrue();
+        for (final PlugReading reading : new PlugReading[] {BUTTON, NO_SOURCE, GEN1_BY_HAND}) {
+            final PlugRules.Decision decision = during(KETTLE, in(PlugState.CUTTING), reading, NOW);
+
+            assertThat(decision.command()).isEqualTo(PlugRules.Command.OFF);
+            assertThat(decision.afterPowerOn()).isFalse();
+            assertThat(decision.next().state()).isEqualTo(PlugState.CUTTING);
+        }
+    }
+
+    //an off after a power-on that the plug did not confirm waits its time as every command
+    @Test
+    void should_send_an_off_after_a_power_on_again_only_after_its_time() {
+        final PlugHeld failed = PlugRules.afterCommand(in(PlugState.CUT).in(PlugState.CUTTING, NOW),
+            PlugRules.Command.OFF, false, NOW);
+
+        assertThat(during(KETTLE, failed, INIT, NOW.plusSeconds(30)).command()).isNull();
+        assertThat(during(KETTLE, failed, INIT, NOW.plusMinutes(1)).command()).isEqualTo(PlugRules.Command.OFF);
+    }
+
+    @Test
+    void should_keep_waiting_a_waiting_plug_whatever_its_source() {
+        for (final PlugReading reading : new PlugReading[] {INIT, BUTTON, NO_SOURCE, GEN1_RESTARTED}) {
+            final PlugRules.Decision decision = during(WASHER, in(PlugState.WAITING), reading, NOW);
+
+            assertThat(decision.command()).isNull();
+            assertThat(decision.next().state()).isEqualTo(PlugState.WAITING);
+        }
+    }
+
+    @Test
+    void should_switch_off_again_a_plug_off_before_that_came_back_on_by_its_own_power_on() {
+        for (final PlugReading reading : new PlugReading[] {INIT, GEN1_RESTARTED}) {
+            final PlugRules.Decision decision = during(WASHER, in(PlugState.OFF_BEFORE), reading, NOW);
+
+            assertThat(decision.command()).isEqualTo(PlugRules.Command.OFF);
+            assertThat(decision.afterPowerOn()).isTrue();
+            assertThat(PlugRules.beforeCommand(decision, NOW).state()).isEqualTo(PlugState.OFF_BEFORE);
+        }
+        assertThat(during(WASHER, in(PlugState.OFF_BEFORE), OFF, NOW).command()).isNull();
+        assertThat(during(WASHER, in(PlugState.OFF_BEFORE), OFF, NOW).next().state()).isEqualTo(PlugState.OFF_BEFORE);
+    }
+
+    @Test
+    void should_leave_a_plug_off_before_switched_on_by_hand_or_without_a_source() {
+        for (final PlugReading reading : new PlugReading[] {BUTTON, NO_SOURCE, GEN1_BY_HAND, GEN1_NO_UPTIME}) {
+            final PlugRules.Decision decision = during(WASHER, in(PlugState.OFF_BEFORE), reading, NOW);
+
+            assertThat(decision.command()).isNull();
+            assertThat(decision.next().state()).isEqualTo(PlugState.BY_HAND);
+        }
+    }
+
+    //an off before switched off again stays off before - never given back after the end - and counts its time from that
+    //off, so a Gen1 switched on by hand afterwards is by hand, not the same power-on
+    @Test
+    void should_hold_a_plug_off_before_off_before_after_its_off() {
+        final PlugHeld taken = PlugRules.afterCommand(in(PlugState.OFF_BEFORE), PlugRules.Command.OFF, true, NOW);
+        assertThat(taken.state()).isEqualTo(PlugState.OFF_BEFORE);
+        assertThat(taken.since()).isEqualTo(NOW);
+        assertThat(taken.commandFailedAt()).isNull();
+        assertThat(PlugRules.unread(taken, false, NOW).state()).isEqualTo(PlugState.NONE);
+
+        final PlugReading pressed = new PlugReading(true, null, "input", Duration.ofMinutes(20));
+        assertThat(during(WASHER, taken, pressed, NOW.plusMinutes(5)).next().state()).isEqualTo(PlugState.BY_HAND);
+
+        final PlugHeld failed = PlugRules.afterCommand(in(PlugState.OFF_BEFORE), PlugRules.Command.OFF, false, NOW);
+        assertThat(failed.state()).isEqualTo(PlugState.OFF_BEFORE);
+        assertThat(failed.commandFailedAt()).isEqualTo(NOW);
+
+        // an off not confirmed but taken: read off, it counts from that read as one confirmed
+        final PlugHeld settled = during(WASHER, failed, OFF, NOW.plusSeconds(30)).next();
+        assertThat(settled.state()).isEqualTo(PlugState.OFF_BEFORE);
+        assertThat(settled.since()).isEqualTo(NOW.plusSeconds(30));
+        assertThat(settled.commandFailedAt()).isNull();
+        assertThat(during(WASHER, in(PlugState.OFF_BEFORE), OFF, NOW).next().since()).isEqualTo(NOW.minusHours(1));
+    }
+
+    @Test
+    void should_leave_a_plug_by_hand_whatever_its_source() {
+        for (final PlugReading reading : new PlugReading[] {INIT, BUTTON, NO_SOURCE, GEN1_RESTARTED, OFF}) {
+            final PlugRules.Decision decision = during(KETTLE, in(PlugState.BY_HAND), reading, NOW);
+
+            assertThat(decision.command()).isNull();
+            assertThat(decision.next().state()).isEqualTo(PlugState.BY_HAND);
+        }
+    }
+
+    //a plug read for the first time is decided by its output alone: an at-once one on is cut whatever switched it
+    @Test
+    void should_decide_a_plug_read_first_by_its_output_whatever_its_source() {
+        for (final PlugReading reading : new PlugReading[] {INIT, BUTTON, NO_SOURCE}) {
+            final PlugRules.Decision decision = during(KETTLE, PlugHeld.NONE, reading, NOW);
+
+            assertThat(decision.command()).isEqualTo(PlugRules.Command.OFF);
+            assertThat(decision.afterPowerOn()).isFalse();
+        }
     }
 }

@@ -196,6 +196,51 @@ class SheddingPlugWatchTest {
         assertThat(state(KETTLE)).isEqualTo(PlugState.NONE);
     }
 
+    //HAS-568: a power loss of the house restarted a cut plug and it came back on by its power-on default - cut again,
+    //still the service's to give back; one switched on by hand afterwards is left alone
+    @Test
+    void should_cut_again_a_cut_plug_that_came_back_on_by_its_own_power_on() {
+        shedding(true);
+        pass();
+        assertThat(state(KETTLE)).isEqualTo(PlugState.CUT);
+
+        reads(KETTLE, new PlugReading(true, 0.0, "init", null));
+        pass();
+        verify(driver, times(2)).set(KETTLE, false);
+        assertThat(state(KETTLE)).isEqualTo(PlugState.CUT);
+
+        reads(KETTLE, new PlugReading(true, 0.0, "button", null));
+        pass();
+        verify(driver, times(2)).set(KETTLE, false);
+        assertThat(state(KETTLE)).isEqualTo(PlugState.BY_HAND);
+    }
+
+    //HAS-568: a plug off before that its own power loss switched on is switched off again and stays off before - never
+    //given back after the end; its state is stored again, counted from that off
+    @Test
+    void should_switch_off_again_a_plug_off_before_after_its_own_power_on_and_leave_it_off() {
+        reads(KETTLE, new PlugReading(false, 0.0));
+        shedding(true);
+        pass();
+        assertThat(state(KETTLE)).isEqualTo(PlugState.OFF_BEFORE);
+
+        reads(KETTLE, new PlugReading(true, 0.0, "init", null));
+        pass();
+        verify(driver).set(KETTLE, false);
+        assertThat(state(KETTLE)).isEqualTo(PlugState.OFF_BEFORE);
+
+        final ArgumentCaptor<SheddingPlugEntity> rows = ArgumentCaptor.forClass(SheddingPlugEntity.class);
+        verify(repository, atLeastOnce()).save(rows.capture());
+        assertThat(rows.getAllValues()).extracting(SheddingPlugEntity::name, SheddingPlugEntity::state)
+            .containsSubsequence(tuple("KETTLE", "off before"), tuple("KETTLE", "off before"));
+
+        reads(KETTLE, new PlugReading(false, 0.0, "HTTP_in", null));
+        shedding(false);
+        pass();
+        verify(driver, never()).set(KETTLE, true);
+        assertThat(state(KETTLE)).isEqualTo(PlugState.NONE);
+    }
+
     //a restart during an outage: the plug it cut is still the service's, given back after the end
     @Test
     void should_give_back_after_a_restart_what_it_cut_before() {
