@@ -50,7 +50,7 @@ public final class PlugRules {
             return true;
         }
         return reading.uptime() != null && held.since() != null
-            && reading.uptime().compareTo(Duration.between(held.since(), now)) < 0;
+            && now.minus(reading.uptime()).isAfter(held.since());
     }
 
     //what is held while a command is on its way: an off of a plug the service cuts is cutting, so a pass cut off in the
