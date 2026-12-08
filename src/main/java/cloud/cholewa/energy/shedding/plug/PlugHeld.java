@@ -27,6 +27,11 @@ public record PlugHeld(
         return next == state ? this : new PlugHeld(next, at, null, reachable, power, readAt, commandFailedAt);
     }
 
+    //the same state counted from at (HAS-568: a plug off before switched off again after its own power-on)
+    PlugHeld since(final LocalDateTime at) {
+        return new PlugHeld(state, at, idleSince, reachable, power, readAt, commandFailedAt);
+    }
+
     PlugHeld read(final PlugReading reading, final LocalDateTime at) {
         return new PlugHeld(state, since, idleSince, true, reading.power(), at, commandFailedAt);
     }

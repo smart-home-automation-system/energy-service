@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -159,9 +160,13 @@ public class SheddingPlugWatch {
         final PlugRules.Decision decision = PlugRules.decide(plug, heldOf(plug).read(reading, now), reading, active, now,
             properties.commandAgainAfter());
         final PlugRules.Command command = decision.command();
-        hold(plug, command == PlugRules.Command.OFF ? decision.next().in(PlugState.CUTTING, now) : decision.next());
+        hold(plug, PlugRules.beforeCommand(decision, now));
         if (command == null) {
             return Mono.empty();
+        }
+        if (decision.afterPowerOn()) {
+            log.info("The plug {} of the load shedding came back on by its own power-on (source {}, uptime {}), "
+                + "switched off again", plug.name(), reading.source(), reading.uptime());
         }
         return driver.set(plug, command == PlugRules.Command.ON)
             .then(Mono.fromRunnable(() -> sent(plug, command, null)))
@@ -182,13 +187,14 @@ public class SheddingPlugWatch {
         }
     }
 
-    //held at once; a new state is a row to store - the newest row of a plug replaces one not stored yet
+    //held at once; a new state, or the same state counted anew (HAS-568: off before switched off again), is a row to
+    //store - the newest row of a plug replaces one not stored yet
     private void hold(final SheddingPlug plug, final PlugHeld next) {
         final PlugHeld before = held.put(plug.name(), next);
         if (before != null && before.state().ours() && next.state() == PlugState.NONE) {
             restored.put(plug.name(), next.since());
         }
-        if (before == null ? next.state() != PlugState.NONE : before.state() != next.state()) {
+        if (before == null ? next.state() != PlugState.NONE : changed(before, next)) {
             log.info("The plug {} of the load shedding: {}", plug.name(), next.state().wire());
             unsaved.put(plug.name(), new SheddingPlugEntity(plug.name(), next.state().wire(), next.since()));
         }
@@ -214,6 +220,10 @@ public class SheddingPlugWatch {
             .onErrorResume(failure -> Mono.fromRunnable(() -> log.warn(
                 "The plugs of the load shedding could not be stored, tried again with the next pass: {}",
                 failure.toString())));
+    }
+
+    private static boolean changed(final PlugHeld before, final PlugHeld next) {
+        return before.state() != next.state() || !Objects.equals(before.since(), next.since());
     }
 
     private PlugHeld heldOf(final SheddingPlug plug) {

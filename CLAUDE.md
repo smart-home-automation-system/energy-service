@@ -52,7 +52,7 @@ them in IntelliJ.
   properties, the scheduler pool and `ScheduledPass`, the error contract, `NotificationConnection` and the
   `...Sms` methods of `NotificationPublisher` - HAS-334), `smart-home-sdk` 1.30.0 since HAS-567 (`load shedding device cut` published here; 1.29.0 since HAS-581 - a no-op bump - the new household events of heating and gate are not published here, both switches over `HouseholdEvent` have a default; 1.27.0 since HAS-523 - the household events of the load shedding are published from HAS-525; the registry is read by
   `?kind=inverter`; the kind `inverter` and `InverterBinding`, HAS-326),
-  `shelly-client` 2.7.0 since HAS-340 **with its beans on** (`ShellyRpcClient`, `ShellyGen1Client`,
+  `shelly-client` 2.8.0 since HAS-568 (`uptime` of the Gen1 `/status`; 2.7.0 a no-op bump) and since HAS-340 **with its beans on** (`ShellyRpcClient`, `ShellyGen1Client`,
   `ShellyMqttDecoder`; pinned by `EnergyServiceApplicationTest`) - 2.3.0 brought `EmStatus`, `EmDataStatus`
   and their RPC reads for HAS-327.
 - Database: own database `home-automation-energy`, pool 2 - with it 20 of the 47 connections of the
@@ -691,6 +691,22 @@ them in IntelliJ.
   - Switching only the output keeps a plug that is a BLE / BTHome gateway working as one (THERMOMIX holds the PIRs of the
     living room and the kitchen). **appliance-service** reads only `/meter/0` of its three plugs: a cut plug reads 0 W -
     idle, no alert and no cycle - and the cut comes only after the end of a cycle by the same thresholds.
+  - **A plug that came back on by its own power-on** (HAS-568, after 2026-11-30: a power loss of the whole house during an
+    outage restarted the plugs, some came back on by their power-on default and COFFEE and DRYER MACHINE were read as
+    switched by hand and left on while on battery). `PlugReading` carries the `source` of the switch and, of a Gen1, its
+    `uptime`; `PlugRules.poweredOn`: a Gen2+ by `source` `init`, a Gen1 by an uptime shorter than the time since the plug
+    was put in its state (`since`). Then `cut` is cut again (still the service's to give back), `cutting` is cut as
+    before, `waiting` keeps waiting, `off before` - now read during the episode too (`needsRead`) - is switched off
+    again and stays `off before` (`PlugRules.beforeCommand` keeps it out of `cutting`; an off it took counts its `since`
+    anew and stores its row again, so a later hand switch of a Gen1 is not the same power-on); on with any other
+    source - or none (`null` reads as by hand) - it is `by hand` as before. Each such off is logged at INFO with the
+    source and the uptime read. **The Gen1 finding** (read on 2026-12-08, no restart forced): a Gen1 relay has no
+    power-on source of its own - DRYER MACHINE (Plug S, firmware 1.14.0, `default_state: on`) restarted on 2026-12-07
+    22:34 and read `source: input`, the word of its button; a Gen2+ switch reads `init` after a power-on (the
+    documentation of Shelly - its plugs were switched by the service since the loss, so `HTTP_in` was read on them). So the Gen1 is read by `/status` (relay 0 and `uptime`, shelly-client 2.8.0) in place of
+    `/relay/0`, a status without the output of relay 0 a failed call. **Known**: a Gen1 switched on by hand after its
+    own restart, before the service read it, is taken for the power-on and cut once - the next hand switch counts.
+    Proven by the next real whole-house power loss only (no staged test).
   - `GET /shedding`: the load shedding as `/status` answers it and every plug in the order of the list - `state` (`none`,
     `off before`, `waiting`, `cutting`, `cut`, `by hand`) with `since`, `reachable` always written (null before the first
     call), the last `power` / `readAt` and `idleSince` left out without one; both parts left out until read after a start.

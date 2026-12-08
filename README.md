@@ -81,7 +81,8 @@ planned outage of Tauron.
   draw stayed below 5 W for their idle time (the end of their work - the coffee machine, the Thermomix and the dryer
   5 min, the dishwasher 10 min, the washing machine 15 min; the Thermomix 5 min since HAS-581, the owner's decision of
   2026-12-03); after it every plug the service cut is switched back on - a plug off at the
-  start, or switched by hand meanwhile, is left. Their states in `shedding_plug` (a restart during an outage still gives
+  start, or switched by hand meanwhile, is left; a plug that came back on by its own power-on (a power loss of the house
+  restarted it - HAS-568) is cut again, or switched off again when it was off at the start. Their states in `shedding_plug` (a restart during an outage still gives
   back what it cut), every command in `shedding_plug_command`, all of it in `GET /shedding`;
 - **the household told of the load shedding** (HAS-525): the start once the plugs were first decided (the plugs cut), the
   loads still at work (each plug once an episode) and the end once the plugs were given back or 5 minutes after it (the
