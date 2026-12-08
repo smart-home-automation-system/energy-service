@@ -25,9 +25,9 @@ final class ReserveTopUpRules {
 
     enum View { NOT_JUDGED, FINE, PAUSED, LOW }
 
-    //what the pass knows besides the battery: inForce - the reserve holds; settled - its last write was sent or taken;
-    //gridPresent - the SOLAX sees the grid; frequencyOff - a known frequency outside its band; floorTold - the episode of
-    //the floor of the inverter open
+    //What the pass knows besides the battery. The reserve holds (inForce) and its last write was sent or taken (settled).
+    //The SOLAX sees the grid (gridPresent), and a known frequency is outside its band (frequencyOff). The episode of the
+    //floor of the inverter is open (floorTold)
     record Conditions(boolean inForce, boolean settled, boolean gridPresent, boolean frequencyOff, boolean floorTold) {
 
         boolean judged() {
