@@ -126,6 +126,16 @@ class ChargeServiceTest {
             .verifyErrorSatisfies(failure -> refusedWith(failure, EnergyError.INVALID_CHARGE));
     }
 
+    //HAS-586: the top-up to the reserve is the service's own - never asked through the API, nothing sent
+    @Test
+    void should_refuse_the_source_of_the_top_up_through_the_api() {
+        fixture.service.start(null, "reserve").as(StepVerifier::create)
+            .verifyErrorSatisfies(failure -> refusedWith(failure, EnergyError.INVALID_CHARGE));
+
+        verify(fixture.client, never()).setSelfUse(any());
+        assertThat(fixture.table).isEmpty();
+    }
+
     //a command the cloud refused: the run failed, nothing to set back
     @Test
     void should_fail_the_run_whose_command_the_cloud_refused() {

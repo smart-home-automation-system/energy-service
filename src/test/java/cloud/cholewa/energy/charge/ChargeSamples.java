@@ -20,6 +20,10 @@ final class ChargeSamples {
     //the warning of a battery below its reserve as application.yaml sets it (HAS-495)
     static final ReserveSocProperties SOC = new ReserveSocProperties(5, Duration.ofMinutes(30), Duration.ofHours(1));
 
+    //the top-up of the battery to its reserve as application.yaml sets it (HAS-586)
+    static final ReserveTopUpProperties TOP_UP = new ReserveTopUpProperties(Duration.ofMinutes(10),
+        Duration.ofMinutes(30));
+
     private ChargeSamples() {
     }
 
@@ -31,6 +35,11 @@ final class ChargeSamples {
 
     static BatteryChargeRunEntity charging() {
         return requested().withDeliveryStatus(4).withDeliveredAt(NOW.plusSeconds(20));
+    }
+
+    //a top-up of the battery to the reserve of 80 % from 72 % (HAS-586), carried out by the inverter
+    static BatteryChargeRunEntity toppingUp() {
+        return charging().withSource("reserve").withTargetSoc(80).withSocAtStart(72.0);
     }
 
     //the row of V16 as the migration inserts it: off, 80 %, never written by the service

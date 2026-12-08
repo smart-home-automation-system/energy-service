@@ -36,7 +36,7 @@ class ReserveServiceTest {
         return body.path("minSoc").asInt() == level && body.path("chargeUpperSoc").asInt() == level
             && body.path("chargeFromGridEnable").asInt() == 1
             && body.path("chargeStartTimePeriod1").asString().equals("00:00")
-            && body.path("chargeEndTimePeriod1").asString().equals("23:59");
+            && body.path("chargeEndTimePeriod1").asString().equals("00:00");
     }
 
     private static boolean baseline(final JsonNode body) {

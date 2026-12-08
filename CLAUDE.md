@@ -513,8 +513,9 @@ them in IntelliJ.
     10** with "Charge Battery To" 80 - the floor of Self Use is not taken through the API (the same at 20 % that morning),
     so after the charge the house would have used the battery again. Back Up takes **the same body** (the documentation,
     read 2026-11-24: `snList`, `businessType`, `minSoc`, `chargeFromGridEnable`, `chargeUpperSoc` required, the windows
-    optional): `minSoc` and `chargeUpperSoc` at the level, `chargeFromGridEnable` 1, the charge window 00:00 - 23:59, the
-    discharge window of the baseline, period 2 off (`SelfUseCommand.standing`, pinned whole). `InverterCommands.restore`
+    optional): `minSoc` and `chargeUpperSoc` at the level, `chargeFromGridEnable` 1, **no charge window (00:00 - 00:00)
+    since HAS-586** (00:00 - 23:59 before - it kept the battery full, below), the discharge window of the baseline, period 2
+    off (`SelfUseCommand.standing`, pinned whole). `InverterCommands.restore`
     sends it as Back Up while a reserve holds, as Self Use for the baseline; a charge of a run stays Self Use and its end
     sets the reserve back in Back Up. In EPS the inverter uses its own EPS Min SOC, which the API does not write - read it
     in SolaxCloud.
@@ -545,8 +546,10 @@ them in IntelliJ.
     SolaxCloud or the application), and **a reserve lowered and raised again leaves the floor at the lower level** - told
     since HAS-518 (the section below). Self Use is not affected: every return showed its Min SoC 10 again. Seen besides: the charge from
     the grid at 5.09 kW at 23:09, 84 % and idle on the grid the next morning; switched off at 10:55 - Self Use back within
-    17 s (the battery discharging 1 kW into the house); switched on at 10:56 - idle again. **Not seen yet**: the top-up
-    from the panels above the reserve and its use back down to it (no sun in those days).
+    17 s (the battery discharging 1 kW into the house); switched on at 10:56 - idle again. **Not seen yet** (2026-11-25): the top-up
+    from the panels above the reserve and its use back down to it - with the all-day charge window it never came (HAS-586,
+    below); without the window the use back down to the floor was seen on 2026-11-30 / 12-01 and in the first write of
+    HAS-586. A sunny day above the reserve and back to the floor after sunset is a DoD of HAS-586, left to a real day.
   - **"The API reads none of the settings" is the Open API** (its documentation read whole on 2026-11-25: no read of a
     work mode nor of Min SoC; `deviceWorkingMode` is the EV charger's, `query_tou_set` the TOU plan). **The dongle answers
     them locally**: `optType=ReadSetData` beside `ReadRealTimeData` (the same `pwd`) gives a bare array of 493 numbers,
@@ -554,6 +557,17 @@ them in IntelliJ.
     Charge Battery To.** Seen, not pinned: 71 was 161 in Back Up and 160 in Self Use, 151 was 15127 (23:59 as
     minute * 256 + hour) in Back Up and 0 in Self Use, 144 followed Charge Battery To of Self Use. The work mode was pinned
     on 2026-11-26 and the settings are read since HAS-518 - the section below.
+  - **The charge window kept the battery full** (HAS-586): with the reserve in force and the forced charge window
+    00:00 - 23:59 the inverter never discharged the battery above its Min SoC - the PV topped it to 100 % and it stayed
+    there while the house imported 2 - 4 kW (2026-11-29, and from 2026-12-01 21:36); with the window off (151 = 0,
+    2026-11-30 12:50 to 2026-12-01 21:36, not set by the service) it discharged after sunset down to the floor and
+    stopped there. **The first write without the window** (2026-12-08 15:09, the owner watching, `batch_set_peace_mode`
+    with the body of the reserve at 80 % and `chargeEndTimePeriod1` 00:00, sent by hand through `solax-api.sh`): the
+    cloud answered `code` 10000, status 3; read back from the dongle 20 s later **71 = 161 (Back Up), 146 = 80, 148 = 80,
+    151 = 0** (150, the start of the window, 0 before and after; 152 / 153 the discharge window 00:00 / 23:59). Before it
+    the battery sat at 95 % idle; 16 s after it **discharged 1.66 kW into the house, the grid near zero**. So the window,
+    not Back Up itself, held the battery full: the reserve is written without it since HAS-586 and the top-up from the
+    grid below the reserve is the service's own (the section of HAS-586 below).
   - **Other ways to the Min SoC, none tried** (searched 2026-11-25): the community integrations of the Open API send the
     body this service sends; SolaX says a Min SoC is taken only at least 2 % below the charge of the battery - 80 at 85 %
     was still not taken, so that is not the cause here. The dongle is reported to take writes (`optType=setReg`) and the
@@ -580,7 +594,7 @@ them in IntelliJ.
     is not lost. `stale-after` is at least twice the interval (checked at the start).
     `SolaxSettingsTracker.current()` answers the settings only for `stale-after` (PT15M) - three failed reads make them
     not known, never the settings of an hour ago.
-  - **The API**: `inverter {workMode, minSoc, chargeTo, readAt}` in `GET /battery/reserve` and `GET /status`, left out
+  - **The API**: `inverter {workMode, minSoc, chargeTo, readAt}` (and `chargeWindowEnd` since HAS-586) in `GET /battery/reserve` and `GET /status`, left out
     while not known; `floorBelowLevel` of the reserve - `false` without a reserve in force, `null` (left out) while it
     holds and the Min SoC is not known. It compares the Min SoC alone; the work mode is beside it in `inverter` - the
     contract of the dashboard task HAS-519.
@@ -633,6 +647,45 @@ them in IntelliJ.
     battery that cannot be read leaves it out and never fails the answer. `ReserveService` reads the battery for it
     (`BatteryService`, the dongle or the SolaX cloud standing for it).
   - **Proven by a real event, never staged** (DoD): not seen yet.
+- **The reserve without its charge window and the top-up of the service** (HAS-586, epic HAS-493, packages `charge` and
+  `solax`) - what is easy to break:
+  - **The reserve is written without a charge window** (`SelfUseCommand.standing`, pinned whole by `SelfUseCommandTest`):
+    the inverter holds the floor in Back Up, the panels charge the battery above it and the house uses it back down to it.
+    The price: **the inverter never charges up to the floor from the grid any more** - a battery that drifted below the
+    level stays there, so the service tops it up itself. A charge of a run is unchanged (its own window, Self Use).
+  - `ReserveTopUpRules` (pure, `ReserveTopUpRulesTest`) and `ReserveTopUpWatch` (every minute, bounded at 50 s, its reads one
+    after the other): the reserve in force, its last write `sent` or `taken`, the grid `present` as the SOLAX sees it (an
+    outage or a grid not known - none), the frequency not off its band (`FrequencyState` - the inverter does not connect to
+    a generator), no charge open or being ended, **no floor episode of HAS-518 open** (a Min SoC below the level would let
+    the battery fall back after every top-up - a charge from the grid each time) and a fresh SOC below the level less
+    `energy.charge.soc.tolerance` (5 %) in every pass for `energy.charge.top-up.after` (PT10M, 1 min - 2 h) - then
+    `ChargeService.startTopUp`: a run of HAS-336 to the level with **source `reserve`** (V28 widens
+    `battery_charge_run_source_check`), in the lane of the charges, followed by `ChargeWatch`, its start and end told on
+    Discord as any charge (never SMS), its end writing the reserve back. The API refuses `source=reserve` (`INVALID_CHARGE`):
+    `ChargeRules.check` takes only dashboard / automation, the private start checks the target alone.
+  - **Never a loop**: the newest run a top-up that did not end by its target (failed, cancelled, its window over) waits `retry-after` (PT30M, 5 min - 6 h) from its
+    end (the count goes on, nothing starts); a start refused for a moment (`WRITE_TOO_SOON`, `CHARGE_IN_PROGRESS`,
+    `TARGET_REACHED`) is tried with the next pass; any other refusal (the cloud refused - a failed run -, the registry, the
+    SOC) is a WARN, one info on Discord ("Battery top-up to the reserve of 80 % not started at 70 %: ... - tried again at
+    14:45.") and the same pause, in memory. A cancel of a top-up by `DELETE /battery/charge` pauses the next too. A restart
+    counts anew.
+  - `ReserveSocWatch` stays quiet during the top-up - it is a charge, so not judged (`ReserveSocWatchTest`); the warning
+    of HAS-495 (30 min) comes only when the top-up did not bring the battery back.
+  - **Position 151 of `ReadSetData`** (`SetData`, `SetDataTest` on `2026-12-08-back-up-no-window.json` - the answer after the
+    first write, 151 the only position that changed besides 1 and 2): the end of the forced charge window, minute * 256 +
+    hour, a word that is no time of a day not known. `chargeWindowEnd` (`HH:mm`, 00:00 without a window) in `inverter` of
+    `GET /battery/reserve` and `/status`, left out while not known. Whether Self Use and Back Up share one window is not
+    known (0 in the Self Use sample with the baseline, which has none) - it is judged only beside Back Up.
+  - `ReserveFloorRules`: the reserve in force, Back Up, the floor held but **the window on** is `WRONG` for `warn-after` - the
+    same warning, the floor told first when both hold, its words pinned whole ("The battery of the reserve of 80 % is never
+    used above it: the Back Up mode of the SOLAX charges from the grid until 23:59 ..."); the return says "no charge
+    window". A window not known is no warning.
+  - **Rehearsed** (2026-12-08): the released 0.32.0 image applied V1-V27 on a throwaway PostgreSQL with SSL, a dashboard run
+    inserted, the new jar V28: a `reserve` run stored and served by `GET /battery/charge/runs` beside the old one, an
+    unknown source still refused.
+  - **Proven by a real event, never staged** (DoD): the sunny day (the battery above the reserve by the PV, used back down
+    after sunset) and the top-up from the grid (the next real event that leaves the battery below the reserve) - not seen
+    yet.
 - **The load shedding during an outage of the grid** (HAS-523, epic HAS-520, package `shedding`) - what is easy to
   break:
   - **The state only - nothing is switched yet**: the plugs (HAS-524), the household messages (HAS-525), aircon-service

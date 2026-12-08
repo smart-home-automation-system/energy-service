@@ -67,7 +67,7 @@ class ChargeReserveTest {
 
         verify(fixture.client).setBackUp(argThat((JsonNode body) -> body.path("minSoc").asInt() == 80
             && body.path("chargeUpperSoc").asInt() == 80
-            && body.path("chargeEndTimePeriod1").asString().equals("23:59")));
+            && body.path("chargeEndTimePeriod1").asString().equals("00:00")));
         assertThat(fixture.reserveRow.get().writeOutcome()).isEqualTo("sent");
         assertThat(fixture.reserveRow.get().writeRequestId()).isEqualTo("r-2");
         verify(fixture.publisher).publishInfo(endsWith("; the inverter set back to the battery reserve of 80 % (Back Up)."));
@@ -88,7 +88,7 @@ class ChargeReserveTest {
         assertThat(fixture.only().endedBy()).isEqualTo("target");
         verify(fixture.client).setBackUp(argThat((JsonNode body) -> body.path("minSoc").asInt() == 60
             && body.path("chargeUpperSoc").asInt() == 60
-            && body.path("chargeEndTimePeriod1").asString().equals("23:59")));
+            && body.path("chargeEndTimePeriod1").asString().equals("00:00")));
         assertThat(fixture.reserveRow.get().writeOutcome()).isEqualTo("sent");
         assertThat(fixture.reserveRow.get().writeRequestId()).isEqualTo("r-3");
     }

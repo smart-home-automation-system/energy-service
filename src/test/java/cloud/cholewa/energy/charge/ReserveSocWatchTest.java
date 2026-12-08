@@ -143,6 +143,19 @@ class ReserveSocWatchTest {
         assertThat(rows.getFirst().openedAt()).isEqualTo(NOW.plusMinutes(160));
     }
 
+    //HAS-586: the top-up of the service to the reserve is a charge - the battery below the reserve says nothing while
+    //it runs, nor while its end writes the reserve back
+    @Test
+    void should_stay_quiet_during_the_top_up_to_the_reserve() {
+        fixture.table.put(1L, ChargeSamples.toppingUp());
+        minutesOf(60, 70.0);
+        fixture.table.put(1L, ChargeSamples.toppingUp().withEndedAt(NOW).withEndedBy("target"));
+        minutesOf(40, 70.0);
+
+        verify(fixture.publisher, never()).publishReminder(anyString());
+        verify(alerts, never()).save(any());
+    }
+
     //an episode open while the grid goes out stays open and is not reminded; switching the reserve off ends it
     @Test
     void should_keep_an_episode_through_an_outage_and_end_it_once_the_reserve_is_switched_off() {

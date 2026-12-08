@@ -66,7 +66,9 @@ public class ChargeService {
     public Mono<ChargeRunReply> start(final ChargeRequest request, final String source) {
         final ChargeRequest asked = Optional.ofNullable(request).orElse(new ChargeRequest(null, null));
         final int target = Optional.ofNullable(asked.targetSoc()).orElse(DEFAULT_TARGET);
-        return start(target, asked.until(), source, null).map(ChargeService::reply);
+        return Mono.fromRunnable(() -> ChargeRules.check(target, source))
+            .then(Mono.defer(() -> start(target, asked.until(), source, null)))
+            .map(ChargeService::reply);
     }
 
     //the runs of a closed twin row of an outage linked to the row that goes on (HAS-477, HAS-478) - in the lane of the
@@ -84,9 +86,16 @@ public class ChargeService {
         return start(target, outageStart, ChargeRules.AUTOMATION, plannedOutageId);
     }
 
+    //the top-up of the battery to the level of its reserve (HAS-586): the inverter holds the floor in Back Up but never
+    //charges up to it from the grid since the charge window went (ReserveTopUpWatch decides when) - a run of its own
+    //source, ended by the target or its window as any other, its end writing the reserve back
+    Mono<BatteryChargeRunEntity> startTopUp(final int level) {
+        return start(level, null, ChargeRules.RESERVE, null);
+    }
+
     private Mono<BatteryChargeRunEntity> start(final int target, final LocalDateTime until, final String source,
                                                final Long plannedOutageId) {
-        return commands.serially(Mono.fromRunnable(() -> ChargeRules.check(target, source))
+        return commands.serially(Mono.fromRunnable(() -> ChargeRules.checkTarget(target))
             .then(repository.findFirstByOrderByRequestedAtDesc())
             .filter(last -> last.open() || last.restorePending())
             .flatMap(busy -> Mono.<BatteryChargeRunEntity>error(EnergyException.chargeInProgress()))

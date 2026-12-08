@@ -82,6 +82,14 @@ class BatteryChargeRunRepositoryTest {
         repository.save(fresh()).as(StepVerifier::create).expectError(DataIntegrityViolationException.class).verify();
     }
 
+    //HAS-586, V28: the top-up of the service to the reserve
+    @Test
+    void should_store_a_top_up_to_the_reserve() {
+        repository.save(fresh().withSource("reserve").withTargetSoc(80)).as(StepVerifier::create)
+            .assertNext(saved -> assertThat(saved.source()).isEqualTo("reserve"))
+            .verifyComplete();
+    }
+
     @Test
     void should_refuse_an_unknown_source_a_target_out_of_bounds_and_an_end_without_its_reason() {
         repository.save(fresh().withSource("someone")).as(StepVerifier::create)
