@@ -86,7 +86,7 @@ class HourlyBalanceTest {
         for (int hour = 0; hour < 24; hour++) {
             //even hours take 0.3 and give 0.1, odd hours give 0.2
             imported = hour % 2 == 0 ? imported.add(new BigDecimal("0.3")) : imported;
-            exported = exported.add(hour % 2 == 0 ? new BigDecimal("0.1") : new BigDecimal("0.2"));
+            exported = exported.add(new BigDecimal(hour % 2 == 0 ? "0.1" : "0.2"));
             points.add(new GridHoursRepository.Point(MIDNIGHT.plusHours(hour), imported, exported));
         }
 
