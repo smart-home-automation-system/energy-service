@@ -662,7 +662,7 @@ class EnergyControllerTest {
     @Test
     void should_answer_the_closed_days() {
         final LocalDate day = LocalDate.of(2026, 11, 1);
-        when(daysService.days(day, day)).thenReturn(Mono.just(List.of(new DayReply(day, 4.0, 1.0, 5.0, 11.2, 0.0, 1.0,
+        when(daysService.days(day, day)).thenReturn(Mono.just(List.of(new DayReply(day, 4.0, 1.0, 5.0, 11.2, 0.0, null, null, 1.0,
             0.2, 15.4, 1.0, 0.727, null, null, null, null, null))));
 
         webTestClient.get().uri("/days?from=2026-11-01&to=2026-11-01")
@@ -679,7 +679,7 @@ class EnergyControllerTest {
     void should_answer_the_billing_year() {
         when(daysService.months(2026)).thenReturn(Mono.just(new MonthsReply(2026, YearMonth.of(2026, 9),
             YearMonth.of(2027, 8), new BigDecimal("0.7"), List.of(new MonthsReply.Month(YearMonth.of(2026, 10), 0, null,
-            null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+            null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
             new BigDecimal("55.00"), null, null, null, null)))));
 
         webTestClient.get().uri("/months?year=2026")

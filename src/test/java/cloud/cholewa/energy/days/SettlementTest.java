@@ -1,8 +1,10 @@
 package cloud.cholewa.energy.days;
 
+import cloud.cholewa.energy.database.GridHoursRepository;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
@@ -98,6 +100,38 @@ class SettlementTest {
         assertThat(settled.get(0).stored()).isCloseTo(new BigDecimal("962"), within(BigDecimal.ONE));
         assertThat(settled.get(1).drawn()).isEqualByComparingTo("484");
         assertThat(settled.get(1).stored()).isCloseTo(new BigDecimal("571"), within(BigDecimal.ONE));
+    }
+
+    //HAS-612, the invoice of Tauron of November 2026: 1017 kWh imported and 12 exported as Tauron settles them, while its
+    //excise counts the 1024 kWh its meter took - Tauron balances every hour and only the net of the hour counts. A fixture
+    //of hours as its meter counted them (1024 in, 19 out: one hour taking, one taking and giving, one giving) balanced
+    //by HourlyBalance and settled from the storage of the October invoice: 8 credited, the 571 of the storage drawn (with
+    //the credit of November itself, which Tauron nets against the month), 438 bought, nothing left - Tauron rounds to
+    //whole kWh
+    @Test
+    void should_reproduce_the_november_invoice_of_tauron_from_its_hours() {
+        final LocalDateTime midnight = LocalDateTime.of(2026, 11, 1, 0, 0);
+        final GridEnergy november = HourlyBalance.of(List.of(
+            new GridHoursRepository.Point(null, new BigDecimal("5000.000"), new BigDecimal("2000.000")),
+            new GridHoursRepository.Point(midnight, new BigDecimal("6009.000"), new BigDecimal("2000.000")),
+            new GridHoursRepository.Point(midnight.plusHours(1), new BigDecimal("6024.000"), new BigDecimal("2007.000")),
+            new GridHoursRepository.Point(midnight.plusHours(2), new BigDecimal("6024.000"), new BigDecimal("2019.000"))))
+            .orElseThrow();
+
+        final Settlement.MonthSettlement settled = Settlement.settle(List.of(new Settlement.MonthEnergy(
+                YearMonth.of(2026, 11), november.settledImported(), november.settledExported())), RATIO,
+            List.of(new SettlementProperties.Lot(YearMonth.of(2026, 8), new BigDecimal("188")),
+                new SettlementProperties.Lot(YearMonth.of(2026, 9), new BigDecimal("290")),
+                new SettlementProperties.Lot(YearMonth.of(2026, 10), new BigDecimal("93")))).getFirst();
+
+        assertThat(november.imported()).isEqualByComparingTo("1024");
+        assertThat(november.exported()).isEqualByComparingTo("19");
+        assertThat(november.settledImported()).isEqualByComparingTo("1017");
+        assertThat(november.settledExported()).isEqualByComparingTo("12");
+        assertThat(settled.credited()).isCloseTo(new BigDecimal("8"), within(new BigDecimal("0.5")));
+        assertThat(settled.drawn().subtract(settled.credited())).isEqualByComparingTo("571");
+        assertThat(settled.bought()).isCloseTo(new BigDecimal("438"), within(new BigDecimal("0.5")));
+        assertThat(settled.stored()).isEqualByComparingTo("0");
     }
 
     //the lots of the opening are drawn the oldest first, in whatever order they are given, before the credit of the

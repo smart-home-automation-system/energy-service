@@ -7,6 +7,8 @@ import cloud.cholewa.energy.api.model.InverterReply;
 import cloud.cholewa.energy.database.SourceAlertEntity;
 import cloud.cholewa.energy.database.SourceAlertRepository;
 import cloud.cholewa.energy.days.DaysService;
+import cloud.cholewa.energy.days.GridEnergy;
+import cloud.cholewa.energy.days.GridHours;
 import cloud.cholewa.energy.days.MonthBalance;
 import cloud.cholewa.energy.days.SettlementProperties;
 import cloud.cholewa.energy.flows.FlowsService;
@@ -22,7 +24,6 @@ import reactor.core.publisher.Mono;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
@@ -42,7 +43,8 @@ import java.util.stream.Collectors;
 //- the silence of a source: its silent episodes of source_alert (the SOLAX dongle, the grid meter - HAS-332) cover more
 //  than half of the day so far;
 //- the month: as the settlement counts it (DaysService.balance, HAS-562) - its closed days and today when its grid is
-//  known, what the storage covered of its imports, what was bought and what the storage still holds.
+//  known, what the storage covered of its imports, what was bought and what the storage still holds - today settled as
+//  Tauron settles it, hour by hour since midnight (GridHours, HAS-612), by its counters when its hours are not known.
 //One query after the other - the pool has two connections. A database that fails fails the summary (the watch tries
 //again)
 @Slf4j
@@ -62,6 +64,7 @@ public class SummaryService {
     private final HistoryService historyService;
     private final SourceAlertRepository sourceAlertRepository;
     private final DaysService daysService;
+    private final GridHours gridHours;
     private final SettlementProperties settlementProperties;
 
     private record Day(FlowsReply.Today today, BigDecimal solax, BigDecimal sofar, BigDecimal soc) {
@@ -72,7 +75,7 @@ public class SummaryService {
         return day()
             .zipWhen(day -> peak(midnight, now))
             .zipWhen(read -> silent(midnight, now))
-            .zipWhen(read -> month(now.toLocalDate(), read.getT1().getT1().today(), read.getT2()))
+            .zipWhen(read -> month(now, read.getT1().getT1().today(), read.getT2()))
             .map(read -> {
                 final Day day = read.getT1().getT1().getT1();
                 final Optional<DaySummary.Peak> peak = read.getT1().getT1().getT2();
@@ -166,12 +169,29 @@ public class SummaryService {
 
     //the month as the settlement counts it, with today when its grid is known and the meter was not silent for most of
     //it; none for a month without a closed day whose today does not count
-    private Mono<Optional<DaySummary.Month>> month(final LocalDate day, final FlowsReply.Today today,
+    private Mono<Optional<DaySummary.Month>> month(final LocalDateTime now, final FlowsReply.Today today,
                                                    final Collection<String> silent) {
         final boolean withToday = !silent.contains(METER) && today.imported() != null && today.exported() != null;
-        return daysService.balance(day, withToday ? today.imported() : BigDecimal.ZERO,
-                withToday ? today.exported() : BigDecimal.ZERO)
+        return gridToday(now, today, withToday)
+            .flatMap(grid -> daysService.balance(now.toLocalDate(), grid))
             .map(balance -> monthOf(balance, withToday));
+    }
+
+    //the grid of today the month counts: none when today does not count
+    private Mono<GridEnergy> gridToday(final LocalDateTime now, final FlowsReply.Today today, final boolean withToday) {
+        return Mono.just(withToday)
+            .filter(Boolean::booleanValue)
+            .flatMap(counted -> settledToday(now, today))
+            .defaultIfEmpty(GridEnergy.NONE);
+    }
+
+    //today as /flows counts it, settled by its hours since midnight - by the counters of /flows while the hours are not
+    //known
+    private Mono<GridEnergy> settledToday(final LocalDateTime now, final FlowsReply.Today today) {
+        return gridHours.between(now.toLocalDate().atStartOfDay(), now)
+            .map(hours -> new GridEnergy(today.imported(), today.exported(), hours.settledImported(),
+                hours.settledExported()))
+            .defaultIfEmpty(new GridEnergy(today.imported(), today.exported(), today.imported(), today.exported()));
     }
 
     private Optional<DaySummary.Month> monthOf(final MonthBalance balance, final boolean withToday) {

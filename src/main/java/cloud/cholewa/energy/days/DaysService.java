@@ -26,7 +26,10 @@ import java.util.stream.Collectors;
 
 //GET /home/energy/days and /months (HAS-331): the closed days of energy_day and the billing year with its net-metering
 //(Settlement). The months read every closed day up to the end of the year asked - the credit of a month depends on every
-//month before it; energy_day holds a row a day, a few hundred a year
+//month before it; energy_day holds a row a day, a few hundred a year.
+//The settlement counts the grid as Tauron settles it (HAS-612): a day by its settled imported / exported - balanced hour by
+//hour - and a day closed before them by its imported / exported; the side of the operator by its hours balanced the same
+//way
 @Service
 @RequiredArgsConstructor
 public class DaysService {
@@ -75,23 +78,24 @@ public class DaysService {
     }
 
     //The month of "day" as the settlement counts it so far (HAS-562), for the daily summary: every closed day up to the
-    //day before - the credit of a month depends on every month before it - with importedToday / exportedToday added to
-    //the month (0 when the day going on is not counted)
-    public Mono<MonthBalance> balance(final LocalDate day, final BigDecimal importedToday,
-                                      final BigDecimal exportedToday) {
+    //day before - the credit of a month depends on every month before it - with the grid of today added to the month
+    //(GridEnergy.NONE when the day going on is not counted): imported / exported to what the month shows, its settled
+    //figures to what the settlement counts (HAS-612)
+    public Mono<MonthBalance> balance(final LocalDate day, final GridEnergy today) {
         return energyDayRepository.findByDayLessThanEqualOrderByDay(day.minusDays(1))
             .collectList()
-            .map(days -> balance(YearMonth.from(day), days, importedToday, exportedToday));
+            .map(days -> balance(YearMonth.from(day), days, today));
     }
 
-    private MonthBalance balance(final YearMonth month, final List<EnergyDayEntity> days,
-                                 final BigDecimal importedToday, final BigDecimal exportedToday) {
+    private MonthBalance balance(final YearMonth month, final List<EnergyDayEntity> days, final GridEnergy today) {
         final Map<YearMonth, List<EnergyDayEntity>> byMonth = byMonth(days);
         final List<EnergyDayEntity> ofMonth = byMonth.getOrDefault(month, List.of());
-        final BigDecimal imported = scaled(total(ofMonth, EnergyDayEntity::imported).add(importedToday));
-        final BigDecimal exported = scaled(total(ofMonth, EnergyDayEntity::exported).add(exportedToday));
+        final BigDecimal imported = scaled(total(ofMonth, EnergyDayEntity::imported).add(today.imported()));
+        final BigDecimal exported = scaled(total(ofMonth, EnergyDayEntity::exported).add(today.exported()));
         final List<Settlement.MonthEnergy> energies = energies(firstMonth(days, month), month.minusMonths(1), byMonth);
-        energies.add(new Settlement.MonthEnergy(month, imported, exported));
+        energies.add(new Settlement.MonthEnergy(month,
+            scaled(total(ofMonth, DaysService::settledImported).add(today.settledImported())),
+            scaled(total(ofMonth, DaysService::settledExported).add(today.settledExported()))));
         final Optional<Settlement.MonthSettlement> settlement = Optional.ofNullable(settle(energies).get(month));
         return new MonthBalance(month, ofMonth.size(), imported, exported,
             settlement.map(Settlement.MonthSettlement::drawn).orElse(null),
@@ -129,14 +133,15 @@ public class DaysService {
         final Optional<Settlement.MonthSettlement> operatorSettled = served.map(ofPortal -> byOperator);
         return new MonthsReply.Month(month, ofMonth.size(),
             sumOrNull(ofMonth, EnergyDayEntity::production), sumOrNull(ofMonth, EnergyDayEntity::imported),
-            sumOrNull(ofMonth, EnergyDayEntity::exported), sumOrNull(ofMonth, EnergyDayEntity::houseLoad),
+            sumOrNull(ofMonth, EnergyDayEntity::exported), settledOrNull(ofMonth, DaysService::settledImported),
+            settledOrNull(ofMonth, DaysService::settledExported), sumOrNull(ofMonth, EnergyDayEntity::houseLoad),
             settled.map(Settlement.MonthSettlement::credited).orElse(null),
             settled.map(Settlement.MonthSettlement::drawn).orElse(null),
             settled.map(Settlement.MonthSettlement::bought).orElse(null),
             settled.map(Settlement.MonthSettlement::expired).orElse(null),
             settled.map(Settlement.MonthSettlement::stored).or(() -> openingStored(month)).orElse(null),
-            served.map(ofPortal -> operatorTotal(ofPortal, ElicznikRepository.DayEnergy::imported)).orElse(null),
-            served.map(ofPortal -> operatorTotal(ofPortal, ElicznikRepository.DayEnergy::exported)).orElse(null),
+            served.map(ofPortal -> operatorTotal(ofPortal, ElicznikRepository.DayEnergy::settledImported)).orElse(null),
+            served.map(ofPortal -> operatorTotal(ofPortal, ElicznikRepository.DayEnergy::settledExported)).orElse(null),
             operatorSettled.map(Settlement.MonthSettlement::credited).orElse(null),
             operatorSettled.map(Settlement.MonthSettlement::stored)
                 .or(() -> served.flatMap(ofPortal -> openingStored(month))).orElse(null));
@@ -153,8 +158,8 @@ public class DaysService {
         for (YearMonth month = YearMonth.from(operator.getFirst().day()); !month.isAfter(last); month = month.plusMonths(1)) {
             final List<ElicznikRepository.DayEnergy> ofMonth = byMonth.getOrDefault(month, List.of());
             energies.add(new Settlement.MonthEnergy(month,
-                operatorTotal(ofMonth, ElicznikRepository.DayEnergy::imported),
-                operatorTotal(ofMonth, ElicznikRepository.DayEnergy::exported)));
+                operatorTotal(ofMonth, ElicznikRepository.DayEnergy::settledImported),
+                operatorTotal(ofMonth, ElicznikRepository.DayEnergy::settledExported)));
         }
         return settle(energies);
     }
@@ -195,10 +200,26 @@ public class DaysService {
         final List<Settlement.MonthEnergy> energies = new ArrayList<>();
         for (YearMonth month = from; !month.isAfter(to); month = month.plusMonths(1)) {
             final List<EnergyDayEntity> ofMonth = byMonth.getOrDefault(month, List.of());
-            energies.add(new Settlement.MonthEnergy(month, total(ofMonth, EnergyDayEntity::imported),
-                total(ofMonth, EnergyDayEntity::exported)));
+            energies.add(new Settlement.MonthEnergy(month, total(ofMonth, DaysService::settledImported),
+                total(ofMonth, DaysService::settledExported)));
         }
         return energies;
+    }
+
+    //what the settlement counts of a day (HAS-612): its grid balanced hour by hour, its counters on a day closed before
+    private static Double settledImported(final EnergyDayEntity day) {
+        return Optional.ofNullable(day.settledImported()).orElse(day.imported());
+    }
+
+    private static Double settledExported(final EnergyDayEntity day) {
+        return Optional.ofNullable(day.settledExported()).orElse(day.exported());
+    }
+
+    //what the settlement counts of the days, null while none of them was balanced hour by hour
+    private static BigDecimal settledOrNull(final List<EnergyDayEntity> days,
+                                            final Function<EnergyDayEntity, Double> value) {
+        return days.stream().anyMatch(day -> day.settledImported() != null && day.settledExported() != null)
+            ? sumOrNull(days, value) : null;
     }
 
     private static BigDecimal scaled(final BigDecimal value) {
@@ -240,7 +261,8 @@ public class DaysService {
     private static DayReply reply(final EnergyDayEntity day, final ElicznikRepository.DayEnergy operator) {
         final Optional<ElicznikRepository.DayEnergy> byOperator = Optional.ofNullable(operator);
         return new DayReply(day.day(), day.solaxYield(), day.sofarYield(), day.production(), day.imported(),
-            day.exported(), day.charged(), day.discharged(), day.houseLoad(), day.selfConsumption(), day.gridShare(),
+            day.exported(), day.settledImported(), day.settledExported(), day.charged(), day.discharged(), day.houseLoad(),
+            day.selfConsumption(), day.gridShare(),
             day.cloudYield(), day.cloudImported(), day.cloudExported(),
             byOperator.map(ElicznikRepository.DayEnergy::imported).orElse(null),
             byOperator.map(ElicznikRepository.DayEnergy::exported).orElse(null));

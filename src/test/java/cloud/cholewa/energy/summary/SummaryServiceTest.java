@@ -7,6 +7,8 @@ import cloud.cholewa.energy.api.model.InverterReply;
 import cloud.cholewa.energy.database.SourceAlertEntity;
 import cloud.cholewa.energy.database.SourceAlertRepository;
 import cloud.cholewa.energy.days.DaysService;
+import cloud.cholewa.energy.days.GridEnergy;
+import cloud.cholewa.energy.days.GridHours;
 import cloud.cholewa.energy.days.MonthBalance;
 import cloud.cholewa.energy.days.SettlementProperties;
 import cloud.cholewa.energy.error.EnergyException;
@@ -34,7 +36,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 //the numbers of the daily summary (HAS-339) from the reads of the service: the day of /flows, each inverter while fresh,
-//the SOC while fresh, the hour of the highest production, the silences of the day and the month with today
+//the SOC while fresh, the hour of the highest production, the silences of the day and the month with today - today
+//as /flows counts it, settled by its hours since midnight (HAS-612)
 class SummaryServiceTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 3, 21, 30);
@@ -46,8 +49,9 @@ class SummaryServiceTest {
     private final HistoryService historyService = mock(HistoryService.class);
     private final SourceAlertRepository sourceAlertRepository = mock(SourceAlertRepository.class);
     private final DaysService daysService = mock(DaysService.class);
+    private final GridHours gridHours = mock(GridHours.class);
     private final SummaryService service = new SummaryService(flowsService, inverterService, batteryService,
-        historyService, sourceAlertRepository, daysService, new SettlementProperties(new BigDecimal("0.7"), 9, null));
+        historyService, sourceAlertRepository, daysService, gridHours, new SettlementProperties(new BigDecimal("0.7"), 9, null));
 
     private static BigDecimal bd(final String value) {
         return new BigDecimal(value);
@@ -88,8 +92,11 @@ class SummaryServiceTest {
         when(historyService.history("pv-power", MIDNIGHT, NOW)).thenReturn(Mono.just(new HistoryReply("pv-power",
             MIDNIGHT, NOW, 300, List.of(point(11, 0, "3000"), point(12, 0, "4800"), point(12, 5, "5000")))));
         when(sourceAlertRepository.findOverlapping("silent", MIDNIGHT, NOW)).thenReturn(Flux.empty());
-        when(daysService.balance(LocalDate.of(2026, 11, 3), bd("6.1"), bd("3.3")))
-            .thenReturn(Mono.just(balance(11, 2, "41.00", "10.30", "537.21")));
+        when(gridHours.between(any(), any())).thenReturn(Mono.empty());
+        when(gridHours.between(MIDNIGHT, NOW)).thenReturn(Mono.just(new GridEnergy(bd("6.08"), bd("3.31"), bd("4.02"),
+            bd("1.25"))));
+        when(daysService.balance(LocalDate.of(2026, 11, 3), new GridEnergy(bd("6.1"), bd("3.3"), bd("4.02"),
+            bd("1.25")))).thenReturn(Mono.just(balance(11, 2, "41.00", "10.30", "537.21")));
     }
 
     @Test
@@ -130,7 +137,7 @@ class SummaryServiceTest {
     void should_leave_today_out_of_the_month_while_the_meter_was_silent_for_most_of_the_day() {
         when(sourceAlertRepository.findOverlapping("silent", MIDNIGHT, NOW)).thenReturn(Flux.just(
             silent("meter", MIDNIGHT.minusHours(2), NOW.withHour(11)), silent("solax", NOW.withHour(20), null)));
-        when(daysService.balance(LocalDate.of(2026, 11, 3), BigDecimal.ZERO, BigDecimal.ZERO))
+        when(daysService.balance(LocalDate.of(2026, 11, 3), GridEnergy.NONE))
             .thenReturn(Mono.just(balance(11, 2, "34.90", "7.00", "541.00")));
 
         service.summary(NOW).as(StepVerifier::create)
@@ -148,7 +155,7 @@ class SummaryServiceTest {
     void should_not_know_a_month_without_a_closed_day_while_today_does_not_count() {
         when(sourceAlertRepository.findOverlapping("silent", MIDNIGHT, NOW)).thenReturn(Flux.just(
             silent("meter", MIDNIGHT.minusHours(2), NOW.withHour(20))));
-        when(daysService.balance(LocalDate.of(2026, 11, 3), BigDecimal.ZERO, BigDecimal.ZERO))
+        when(daysService.balance(LocalDate.of(2026, 11, 3), GridEnergy.NONE))
             .thenReturn(Mono.just(balance(11, 0, "0.00", "0.00", "571.00")));
 
         service.summary(NOW).as(StepVerifier::create)
@@ -164,7 +171,7 @@ class SummaryServiceTest {
         service.summary(NOW).as(StepVerifier::create).verifyError(IllegalStateException.class);
     }
 
-    //on the first of a month only today is in the month
+    //on the first of a month only today is in the month; its hours not known (HAS-612) - settled by the counters of /flows
     @Test
     void should_count_only_today_on_the_first_of_a_month() {
         final LocalDateTime first = LocalDateTime.of(2026, 12, 1, 21, 30);
@@ -172,7 +179,7 @@ class SummaryServiceTest {
         when(historyService.history("pv-power", start, first)).thenReturn(Mono.just(new HistoryReply("pv-power",
             start, first, 300, List.of())));
         when(sourceAlertRepository.findOverlapping("silent", start, first)).thenReturn(Flux.empty());
-        when(daysService.balance(LocalDate.of(2026, 12, 1), bd("6.1"), bd("3.3")))
+        when(daysService.balance(LocalDate.of(2026, 12, 1), new GridEnergy(bd("6.1"), bd("3.3"), bd("6.1"), bd("3.3"))))
             .thenReturn(Mono.just(balance(12, 0, "6.10", "3.30", "100.00")));
 
         service.summary(first).as(StepVerifier::create)

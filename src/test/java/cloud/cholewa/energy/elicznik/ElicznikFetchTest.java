@@ -161,7 +161,7 @@ class ElicznikFetchTest {
         when(client.hours(session, YESTERDAY, false)).thenReturn(Mono.just(hours(CONSUM_2026_11_08)));
         when(client.hours(session, YESTERDAY, true)).thenReturn(Mono.just(hours(OZE_2026_11_08)));
         when(energyDays.findById(YESTERDAY)).thenReturn(Mono.just(new EnergyDayEntity(YESTERDAY, null, null, null,
-            20.0, 0.6, null, null, null, null, null, null, null, null, LocalDateTime.of(2026, 11, 9, 0, 20))));
+            20.0, 0.6, null, null, null, null, null, null, null, null, null, null, LocalDateTime.of(2026, 11, 9, 0, 20))));
 
         sut.byHand().as(StepVerifier::create).expectNextCount(1).verifyComplete();
 

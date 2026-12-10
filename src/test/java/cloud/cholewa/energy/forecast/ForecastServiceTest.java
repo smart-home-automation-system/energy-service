@@ -68,8 +68,8 @@ class ForecastServiceTest {
     }
 
     private static EnergyDayEntity closedDay(final LocalDate day, final Double houseLoad) {
-        return new EnergyDayEntity(day, null, null, null, null, null, null, null, houseLoad, null, null, null, null, null,
-            day.plusDays(1).atTime(0, 20));
+        return new EnergyDayEntity(day, null, null, null, null, null, null, null, houseLoad, null, null, null, null, null, null,
+            null, day.plusDays(1).atTime(0, 20));
     }
 
     //an hour of both planes: the irradiance of each, the sky the same

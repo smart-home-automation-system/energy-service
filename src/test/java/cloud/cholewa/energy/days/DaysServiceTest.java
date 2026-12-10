@@ -45,8 +45,24 @@ class DaysServiceTest {
     }
 
     private static EnergyDayEntity day(final LocalDate day, final Double imported, final Double exported) {
+        return settledDay(day, imported, exported, null, null);
+    }
+
+    private static EnergyDayEntity settledDay(final LocalDate day, final Double imported, final Double exported,
+                                              final Double settledImported, final Double settledExported) {
         return new EnergyDayEntity(day, 4.0, 1.0, 5.0, imported, exported, 1.0, 0.2, 15.4, 1.0, 0.727, null, null, null,
-            day.plusDays(1).atStartOfDay());
+            settledImported, settledExported, day.plusDays(1).atStartOfDay());
+    }
+
+    //a day of the portal whose hours took and gave in different hours only - its settled figures are its sums
+    private static ElicznikRepository.DayEnergy operatorDay(final LocalDate day, final BigDecimal imported,
+                                                            final BigDecimal exported) {
+        return new ElicznikRepository.DayEnergy(day, imported, exported, imported, exported);
+    }
+
+    private static GridEnergy today(final String imported, final String exported) {
+        return new GridEnergy(new BigDecimal(imported), new BigDecimal(exported), new BigDecimal(imported),
+            new BigDecimal(exported));
     }
 
     @Test
@@ -55,8 +71,22 @@ class DaysServiceTest {
         when(repository.findByDayBetweenOrderByDay(day, day)).thenReturn(Flux.just(day(day, 11.2, 0.0)));
 
         service.days(day, day).as(StepVerifier::create)
-            .expectNext(List.of(new DayReply(day, 4.0, 1.0, 5.0, 11.2, 0.0, 1.0, 0.2, 15.4, 1.0, 0.727, null, null,
+            .expectNext(List.of(new DayReply(day, 4.0, 1.0, 5.0, 11.2, 0.0, null, null, 1.0, 0.2, 15.4, 1.0, 0.727, null, null,
                 null, null, null)))
+            .verifyComplete();
+    }
+
+    //HAS-612: a day closed with its grid balanced hour by hour answers it beside the counters
+    @Test
+    void should_answer_the_settled_grid_of_a_day() {
+        final LocalDate day = LocalDate.of(2026, 12, 11);
+        when(repository.findByDayBetweenOrderByDay(day, day)).thenReturn(Flux.just(settledDay(day, 11.2, 0.6, 10.9, 0.3)));
+
+        service.days(day, day).as(StepVerifier::create)
+            .assertNext(days -> {
+                assertThat(days.getFirst().settledImported()).isEqualTo(10.9);
+                assertThat(days.getFirst().settledExported()).isEqualTo(0.3);
+            })
             .verifyComplete();
     }
 
@@ -65,7 +95,7 @@ class DaysServiceTest {
     void should_answer_the_day_of_the_operator_beside_the_3em() {
         final LocalDate day = LocalDate.of(2026, 11, 8);
         when(repository.findByDayBetweenOrderByDay(day, day)).thenReturn(Flux.just(day(day, 17.2, 0.6)));
-        when(elicznik.findDays(day, day)).thenReturn(Flux.just(new ElicznikRepository.DayEnergy(day,
+        when(elicznik.findDays(day, day)).thenReturn(Flux.just(operatorDay(day,
             new BigDecimal("17.223"), new BigDecimal("0.598"))));
 
         service.days(day, day).as(StepVerifier::create)
@@ -81,8 +111,8 @@ class DaysServiceTest {
     void should_settle_the_months_of_the_operator() {
         when(repository.findByDayLessThanEqualOrderByDay(any())).thenReturn(Flux.empty());
         when(elicznik.findDays(any(), any())).thenReturn(Flux.just(
-            new ElicznikRepository.DayEnergy(LocalDate.of(2026, 10, 1), new BigDecimal("10"), new BigDecimal("100")),
-            new ElicznikRepository.DayEnergy(LocalDate.of(2026, 11, 1), new BigDecimal("20"), BigDecimal.ZERO)));
+            operatorDay(LocalDate.of(2026, 10, 1), new BigDecimal("10"), new BigDecimal("100")),
+            operatorDay(LocalDate.of(2026, 11, 1), new BigDecimal("20"), BigDecimal.ZERO)));
 
         service.months(2026).as(StepVerifier::create)
             .assertNext(reply -> {
@@ -164,7 +194,7 @@ class DaysServiceTest {
             day(LocalDate.of(2026, 10, 27), 20.0, 1.0),
             day(LocalDate.of(2026, 11, 1), 100.0, 10.0)));
         when(elicznik.findDays(any(), any())).thenReturn(Flux.just(
-            new ElicznikRepository.DayEnergy(LocalDate.of(2026, 11, 3), new BigDecimal("50"), BigDecimal.ZERO)));
+            operatorDay(LocalDate.of(2026, 11, 3), new BigDecimal("50"), BigDecimal.ZERO)));
 
         opened.months(2026).as(StepVerifier::create)
             .assertNext(reply -> {
@@ -191,6 +221,53 @@ class DaysServiceTest {
             .verifyComplete();
     }
 
+    //HAS-612: the settlement counts a day by its grid balanced hour by hour and a day closed before by its counters; the
+    //month answers both, settledImported / settledExported only once a day of it was balanced; the side of the operator
+    //by its hours balanced the same way
+    @Test
+    void should_settle_the_grid_balanced_hour_by_hour() {
+        when(repository.findByDayLessThanEqualOrderByDay(LocalDate.of(2027, 8, 31))).thenReturn(Flux.just(
+            day(LocalDate.of(2026, 10, 27), 20.0, 1.0),
+            settledDay(LocalDate.of(2026, 11, 1), 100.0, 10.0, 92.0, 2.0),
+            day(LocalDate.of(2026, 11, 2), 50.0, 5.0)));
+        when(elicznik.findDays(any(), any())).thenReturn(Flux.just(new ElicznikRepository.DayEnergy(
+            LocalDate.of(2026, 11, 3), new BigDecimal("50"), new BigDecimal("10"), new BigDecimal("45"),
+            new BigDecimal("5"))));
+
+        opened.months(2026).as(StepVerifier::create)
+            .assertNext(reply -> {
+                final MonthsReply.Month october = reply.months().get(1);
+                assertThat(october.settledImported()).isNull();
+                assertThat(october.settledExported()).isNull();
+                final MonthsReply.Month november = reply.months().get(2);
+                assertThat(november.imported()).isEqualByComparingTo("150");
+                assertThat(november.exported()).isEqualByComparingTo("15");
+                assertThat(november.settledImported()).isEqualByComparingTo("142");
+                assertThat(november.settledExported()).isEqualByComparingTo("7");
+                assertThat(november.credited()).isEqualByComparingTo("4.9");
+                assertThat(november.drawn()).isEqualByComparingTo("142");
+                assertThat(november.stored()).isEqualByComparingTo("433.9");
+                assertThat(november.elicznikImported()).isEqualByComparingTo("45");
+                assertThat(november.elicznikExported()).isEqualByComparingTo("5");
+                assertThat(november.elicznikCredited()).isEqualByComparingTo("3.5");
+                assertThat(november.elicznikBalance()).isEqualByComparingTo("529.5");
+            })
+            .verifyComplete();
+    }
+
+    //HAS-612: today shows its counters, the settlement counts it balanced hour by hour
+    @Test
+    void should_balance_today_by_its_settled_grid() {
+        when(repository.findByDayLessThanEqualOrderByDay(LocalDate.of(2026, 11, 2))).thenReturn(Flux.just(
+            settledDay(LocalDate.of(2026, 11, 2), 100.0, 10.0, 92.0, 2.0)));
+
+        opened.balance(LocalDate.of(2026, 11, 3), new GridEnergy(new BigDecimal("6.1"), new BigDecimal("3.3"),
+                new BigDecimal("4.0"), new BigDecimal("1.2"))).as(StepVerifier::create)
+            .expectNext(new MonthBalance(YearMonth.of(2026, 11), 1, new BigDecimal("106.10"), new BigDecimal("13.30"),
+                new BigDecimal("96.00"), new BigDecimal("0.00"), new BigDecimal("477.24")))
+            .verifyComplete();
+    }
+
     //HAS-562: the month of the daily summary - the closed days of every month before today and today itself
     @Test
     void should_balance_the_month_so_far_with_today() {
@@ -199,7 +276,7 @@ class DaysServiceTest {
             day(LocalDate.of(2026, 11, 1), 100.0, 10.0),
             day(LocalDate.of(2026, 11, 2), 50.0, null)));
 
-        opened.balance(LocalDate.of(2026, 11, 3), new BigDecimal("6.1"), new BigDecimal("3.3")).as(StepVerifier::create)
+        opened.balance(LocalDate.of(2026, 11, 3), today("6.1", "3.3")).as(StepVerifier::create)
             .expectNext(new MonthBalance(YearMonth.of(2026, 11), 2, new BigDecimal("156.10"), new BigDecimal("13.30"),
                 new BigDecimal("156.10"), new BigDecimal("0.00"), new BigDecimal("424.21")))
             .verifyComplete();
@@ -211,7 +288,7 @@ class DaysServiceTest {
         when(repository.findByDayLessThanEqualOrderByDay(LocalDate.of(2026, 11, 30))).thenReturn(Flux.just(
             day(LocalDate.of(2026, 11, 30), 0.0, 10.0)));
 
-        service.balance(LocalDate.of(2026, 12, 1), new BigDecimal("12"), BigDecimal.ZERO).as(StepVerifier::create)
+        service.balance(LocalDate.of(2026, 12, 1), today("12", "0")).as(StepVerifier::create)
             .expectNext(new MonthBalance(YearMonth.of(2026, 12), 0, new BigDecimal("12.00"), new BigDecimal("0.00"),
                 new BigDecimal("7.00"), new BigDecimal("5.00"), new BigDecimal("0.00")))
             .verifyComplete();
@@ -222,7 +299,7 @@ class DaysServiceTest {
     void should_leave_the_settlement_out_of_a_month_the_opening_holds() {
         when(repository.findByDayLessThanEqualOrderByDay(any())).thenReturn(Flux.empty());
 
-        opened.balance(LocalDate.of(2026, 10, 30), BigDecimal.ONE, BigDecimal.ZERO).as(StepVerifier::create)
+        opened.balance(LocalDate.of(2026, 10, 30), today("1", "0")).as(StepVerifier::create)
             .expectNext(new MonthBalance(YearMonth.of(2026, 10), 0, new BigDecimal("1.00"), new BigDecimal("0.00"),
                 null, null, null))
             .verifyComplete();

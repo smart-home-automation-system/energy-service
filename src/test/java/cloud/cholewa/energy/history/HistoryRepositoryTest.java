@@ -326,7 +326,7 @@ class HistoryRepositoryTest {
     @Test
     void should_store_a_day_once() {
         final EnergyDayEntity day = new EnergyDayEntity(LocalDate.of(2026, 11, 1), 4.0, 1.0, 5.0, 11.2, 0.0, 1.0,
-            0.2, 15.4, 1.0, 0.727, 4.0, 11.2, 0.0, T0);
+            0.2, 15.4, 1.0, 0.727, 4.0, 11.2, 0.0, 11.0, 0.2, T0);
 
         energyDayRepository.save(day).as(StepVerifier::create).expectNextCount(1).verifyComplete();
         energyDayRepository.save(day).as(StepVerifier::create).expectError().verify();

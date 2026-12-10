@@ -44,7 +44,8 @@ class DayCloserTest {
     private final EnergyDayRepository repository = mock(EnergyDayRepository.class);
     private final StoredValues storedValues = mock(StoredValues.class);
     private final CloudDays cloudDays = new CloudDays();
-    private final DayCloser closer = new DayCloser(repository, storedValues, cloudDays, CLOCK);
+    private final GridHours gridHours = mock(GridHours.class);
+    private final DayCloser closer = new DayCloser(repository, storedValues, cloudDays, gridHours, CLOCK);
 
     private static Mono<BigDecimal> kwh(final String value) {
         return Mono.just(new BigDecimal(value));
@@ -57,6 +58,9 @@ class DayCloserTest {
         when(storedValues.lastIn(any(), any(), any())).thenReturn(Mono.empty());
         when(storedValues.maxIn(any(), any(), any())).thenReturn(Mono.empty());
         when(storedValues.lastBefore(any(), any())).thenReturn(Mono.empty());
+        when(gridHours.between(any(), any())).thenReturn(Mono.empty());
+        when(gridHours.between(START, END)).thenReturn(Mono.just(new GridEnergy(new BigDecimal("11.20"),
+            new BigDecimal("0.00"), new BigDecimal("11.50"), new BigDecimal("0.30"))));
         when(storedValues.maxIn(StoredValue.YIELD_SOLAX, SETTLED, END)).thenReturn(kwh("4.0"));
         when(storedValues.maxIn(StoredValue.YIELD_SOFAR, SETTLED, END)).thenReturn(kwh("1.0"));
         when(storedValues.lastIn(StoredValue.GRID_IMPORT, START, END)).thenReturn(kwh("891.20"));
@@ -72,7 +76,18 @@ class DayCloserTest {
         closer.close().as(StepVerifier::create).verifyComplete();
 
         verify(repository).save(new EnergyDayEntity(DAY, 4.0, 1.0, 5.0, 11.2, 0.0, 1.0, 0.2, 15.4, 1.0, 0.727, null,
-            null, null, LocalDateTime.of(2026, 11, 2, 0, 30)));
+            null, null, 11.5, 0.3, LocalDateTime.of(2026, 11, 2, 0, 30)));
+    }
+
+    //HAS-612: the grid balanced hour by hour not known (no reading of the meter before the day or in it) - left out
+    @Test
+    void should_leave_out_the_settled_grid_while_its_hours_are_not_known() {
+        when(gridHours.between(START, END)).thenReturn(Mono.empty());
+
+        closer.close().as(StepVerifier::create).verifyComplete();
+
+        verify(repository).save(argThat(row -> row.settledImported() == null && row.settledExported() == null
+            && row.imported() == 11.2));
     }
 
     //the SolaX cloud of 2026-11-01 (its plant answer of 12:55) is the cross-check
@@ -113,7 +128,7 @@ class DayCloserTest {
     void should_not_close_a_day_right_after_its_midnight() {
         final Clock early = Clock.fixed(LocalDateTime.of(2026, 11, 2, 0, 10).atZone(HOUSE).toInstant(), HOUSE);
 
-        new DayCloser(repository, storedValues, cloudDays, early).close().as(StepVerifier::create).verifyComplete();
+        new DayCloser(repository, storedValues, cloudDays, gridHours, early).close().as(StepVerifier::create).verifyComplete();
 
         verify(repository, never()).save(any());
     }
