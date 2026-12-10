@@ -36,8 +36,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 //the numbers of the daily summary (HAS-339) from the reads of the service: the day of /flows, each inverter while fresh,
-//the SOC while fresh, the hour of the highest production, the silences of the day and the month with today - today as
-///flows counts it, settled by its hours since midnight (HAS-612)
+//the SOC while fresh, the hour of the highest production, the silences of the day and the month with today - today
+//as /flows counts it, settled by its hours since midnight (HAS-612)
 class SummaryServiceTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 3, 21, 30);

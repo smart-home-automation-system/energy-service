@@ -35,7 +35,7 @@ import java.util.Optional;
 //- imported, exported: the counters of the grid meter at the end of the day minus at its start (the last values before
 //  each midnight) - not known without a reading of the meter that day or before it;
 //- charged, discharged: the daily counters of the SOLAX battery the same way (battery_reading, V8);
-//- the cross-check of the SolaX cloud (CloudDays) when it was read that day;
+//- the cross-check of the SolaX cloud (CloudDays) when it was read that day, and
 //- settled imported, settled exported: the grid balanced hour by hour as Tauron settles it (GridHours, HAS-612) - not
 //  known without a reading of the meter before the day or in it.
 //A database that fails decides nothing: the pass ends, the next one tries again. Bounded at LIMIT
