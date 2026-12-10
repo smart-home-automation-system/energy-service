@@ -17,7 +17,7 @@ eLicznik portal (HAS-340), the battery reserve (HAS-494), the grid frequency ale
 frequency (HAS-506), the outages seen after the fact (HAS-505), the settings of the SOLAX read from its dongle
 (HAS-518), the battery below its reserve (HAS-495), the state of the load shedding (HAS-523), its plugs (HAS-524), its messages to the
 household (HAS-525), the oven read from the Electrolux cloud (HAS-563) and told to the household (HAS-564), the loads cut after their work
-told to the household (HAS-567), and reviews
+told to the household (HAS-567), the grid balanced hour by hour as Tauron settles it (HAS-612), and reviews
 them in IntelliJ.
 
 ## Role in the system
@@ -50,7 +50,7 @@ them in IntelliJ.
   notification-service >= 0.19.0 words it on Discord only) and the load shedding over.
 - Uses libraries: `cholewa-commons` 2.0.0 since HAS-494 (Boot 4.2.0, `spring-boot-starter-rabbitmq`; 1.14.0 since HAS-340) (the pooled `ConnectionFactory`, the required
   properties, the scheduler pool and `ScheduledPass`, the error contract, `NotificationConnection` and the
-  `...Sms` methods of `NotificationPublisher` - HAS-334), `smart-home-sdk` 1.30.0 since HAS-567 (`load shedding device cut` published here; 1.29.0 since HAS-581 - a no-op bump - the new household events of heating and gate are not published here, both switches over `HouseholdEvent` have a default; 1.27.0 since HAS-523 - the household events of the load shedding are published from HAS-525; the registry is read by
+  `...Sms` methods of `NotificationPublisher` - HAS-334), `smart-home-sdk` 1.31.0 since HAS-612 (a no-op bump - the events of the sauna are not published here; 1.30.0 since HAS-567: `load shedding device cut` published here; 1.29.0 since HAS-581 - a no-op bump - the new household events of heating and gate are not published here, both switches over `HouseholdEvent` have a default; 1.27.0 since HAS-523 - the household events of the load shedding are published from HAS-525; the registry is read by
   `?kind=inverter`; the kind `inverter` and `InverterBinding`, HAS-326),
   `shelly-client` 2.8.0 since HAS-568 (`uptime` of the Gen1 `/status`; 2.7.0 a no-op bump) and since HAS-340 **with its beans on** (`ShellyRpcClient`, `ShellyGen1Client`,
   `ShellyMqttDecoder`; pinned by `EnergyServiceApplicationTest`) - 2.3.0 brought `EmStatus`, `EmDataStatus`
@@ -1036,6 +1036,33 @@ them in IntelliJ.
     known) and `grid.frequencyOff` (`null` while not known); `AutomationWatch` holds the start of a charge before a planned
     outage while it is off (logged once an outage) - the inverter would not connect - and starts once it is back.
   - Proven by a real event only (owner rule): the next generator of Tauron; the words are approved on that message.
+- **The grid balanced hour by hour** (HAS-612, package `days`) - what is easy to break:
+  - **Why**: the invoice of November 2026 settled 1017 kWh imported and 12 exported, while the 3EM counted 1017.6 / 19.8
+    and the eLicznik hours summed 910.8 / 19.5 (27 days) - about 7.5 kWh of the export was netted away within its hours and never credited.
+    Tauron balances the energy taken and given within every hour ("bilansowanie miedzyfazowe"): only the net of an hour
+    counts. Netting the hours gave 1010.0 / 12.2 of the 3EM and 903.5 / 12.2 of the eLicznik - the export of the invoice.
+    The import of the 3EM after netting is about 7 kWh below the invoice (its excise names 1024 kWh taken before the
+    netting: the meter of Tauron counts about 0.6 % more than the 3EM) - so the estimate of "bought" is that much low.
+  - `GridHoursRepository` (one statement, PostgreSQL only - `DISTINCT ON`): the last `grid_reading` with both counters
+    before the span and the last of each hour of it; `HourlyBalance` (pure, `HourlyBalanceTest`) nets the consecutive
+    points, rounded to 2 decimals at the end; an hour without a reading is netted together with the next known one, so the
+    total stays the counter difference. Not known without the point before or without an hour in the span.
+  - `DayCloser` stores `energy_day.settled_imported` / `settled_exported` (V29) beside the raw counters; **V29 settled
+    every day closed before it the same way in SQL** (owner, 2026-12-10; `EnergyDaySettledMigrationTest`) - the first day
+    of the table (no reading before it) stays NULL. The settlement (`DaysService`) counts a day by its settled pair,
+    a day without one by its raw counters; `imported` / `exported` of `/days`, `/months` and the summary stay raw.
+  - `/days` and `/months` answer `settledImported` / `settledExported` (a month left out while none of its days has the
+    pair); credited = settledExported x ratio. **The eLicznik figures of `/months` are netted in SQL**
+    (`ElicznikRepository.DAYS`, the two 02:00 hours of the night the clocks go back netted apart, as the portal answers
+    them); those of `/days` stay raw.
+  - The daily summary settles today by `GridHours` from midnight (the stored readings, up to a minute behind `/flows`),
+    by the counters of `/flows` while its hours are not known.
+  - A rollback below 0.34.0 is safe: the older version ignores the two columns (rehearsed).
+  - **Rehearsed** (2026-12-10): the released 0.33.0 image applied V1-V28 on a throwaway PostgreSQL with SSL, readings of a
+    day inserted, the new jar V29: the day closed settled 2.7 / 2.8 kWh as computed by hand, `/days` and `/months`
+    answering the pair beside a month closed before; 0.33.0 started again on the migrated database. The backfill as a
+    SELECT on production (2026-12-10): November 1010.03 / 12.23 of 30 days, December 379.60 / 18.80, October 4 of 5 days.
+  - Proven by a real event (DoD): the invoice of December 2026 (January 2027) against `settledImported` / `settledExported` of the month.
 - **The eLicznik portal of Tauron** (HAS-340, package `elicznik`) - what is easy to break, and what to do when it breaks:
   - **There is no official API.** The requests are those of the Python `elicznik` scraper (mlesniew) and the Tauron AMIplus
     integration of Home Assistant (PiotrMachowski), both fixed for the move of the login of Tauron to Keycloak in June

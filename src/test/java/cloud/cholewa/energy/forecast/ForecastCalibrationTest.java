@@ -120,7 +120,7 @@ class ForecastCalibrationTest {
     //a closed day with the productions of both inverters (null - not known)
     private void closedDay(final LocalDate day, final Double solax, final Double sofar) {
         energyDayRepository.save(new EnergyDayEntity(day, solax, sofar, null, null, null, null, null, 20.0, null, null,
-                null, null, null, day.plusDays(1).atTime(0, 20)))
+                null, null, null, null, null, day.plusDays(1).atTime(0, 20)))
             .as(StepVerifier::create)
             .expectNextCount(1)
             .verifyComplete();

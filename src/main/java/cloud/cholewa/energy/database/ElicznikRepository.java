@@ -48,7 +48,9 @@ public class ElicznikRepository {
         ORDER BY day
         """;
     private static final String DAYS = """
-        SELECT day, sum(imported) AS imported, sum(exported) AS exported
+        SELECT day, sum(imported) AS imported, sum(exported) AS exported,
+               sum(greatest(imported - exported, 0.000)) AS settled_imported,
+               sum(greatest(exported - imported, 0.000)) AS settled_exported
         FROM elicznik_hour
         WHERE day BETWEEN :from AND :to
         GROUP BY day
@@ -67,8 +69,11 @@ public class ElicznikRepository {
     public record DayHours(LocalDate day, long hours) {
     }
 
-    //the energy of a day of the portal, the sum of its hours
-    public record DayEnergy(LocalDate day, BigDecimal imported, BigDecimal exported) {
+    //the energy of a day of the portal, the sum of its hours; settledImported, settledExported - the hours balanced as
+    //Tauron settles them (HAS-612): of each hour only the net of the energy taken and given counts. The two 02:00 - 03:00
+    //of the night the clocks go back are two hours here, as the portal answers them
+    public record DayEnergy(LocalDate day, BigDecimal imported, BigDecimal exported, BigDecimal settledImported,
+                            BigDecimal settledExported) {
     }
 
     //1 when the hour was written, 0 when it was there
@@ -149,6 +154,7 @@ public class ElicznikRepository {
 
     private static DayEnergy dayEnergy(final Row row) {
         return new DayEnergy(row.get(DAY, LocalDate.class), row.get(IMPORTED, BigDecimal.class),
-            row.get(EXPORTED, BigDecimal.class));
+            row.get(EXPORTED, BigDecimal.class), row.get("settled_imported", BigDecimal.class),
+            row.get("settled_exported", BigDecimal.class));
     }
 }

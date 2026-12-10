@@ -92,16 +92,19 @@ class ElicznikRepositoryTest {
             .verifyComplete();
     }
 
+    //HAS-612: the settled figures balance each hour - of an hour only the net of the energy taken and given counts
     @Test
     void should_sum_the_hours_of_each_day() {
         repository.save(hour(BACK, 1, false, "1.000")).then(repository.save(hour(BACK, 2, false, "0.250")))
+            .then(repository.save(hour(BACK, 3, false, "0.000")))
             .then(repository.save(hour(BACK.plusDays(1), 1, false, "2.000")))
             .as(StepVerifier::create).expectNextCount(1).verifyComplete();
 
         repository.findDays(BACK, BACK.plusDays(1)).as(StepVerifier::create)
-            .expectNext(new ElicznikRepository.DayEnergy(BACK, new BigDecimal("1.250"), new BigDecimal("0.020")))
+            .expectNext(new ElicznikRepository.DayEnergy(BACK, new BigDecimal("1.250"), new BigDecimal("0.030"),
+                new BigDecimal("1.230"), new BigDecimal("0.010")))
             .expectNext(new ElicznikRepository.DayEnergy(BACK.plusDays(1), new BigDecimal("2.000"),
-                new BigDecimal("0.010")))
+                new BigDecimal("0.010"), new BigDecimal("1.990"), new BigDecimal("0.000")))
             .verifyComplete();
     }
 

@@ -9,8 +9,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 //A row of energy_day (V8, HAS-331): one day of the house, written once it is over. kWh; selfConsumption and gridShare
-//0..1; the cloud columns the cross-check of the SolaX cloud. A value not established is null. The day is the key, so
-//the row is always new (Persistable): Spring Data would take a set key for an update
+//0..1; the cloud columns the cross-check of the SolaX cloud; settledImported, settledExported - the grid balanced hour by
+//hour as Tauron settles it (V29, HAS-612), null on the days closed before it. A value not established is null. The day is
+//the key, so the row is always new (Persistable): Spring Data would take a set key for an update
 @Table("energy_day")
 public record EnergyDayEntity(
     @Id @Column("day") LocalDate day,
@@ -27,6 +28,8 @@ public record EnergyDayEntity(
     @Column("cloud_yield") Double cloudYield,
     @Column("cloud_imported") Double cloudImported,
     @Column("cloud_exported") Double cloudExported,
+    @Column("settled_imported") Double settledImported,
+    @Column("settled_exported") Double settledExported,
     @Column("closed_at") LocalDateTime closedAt
 ) implements Persistable<LocalDate> {
 

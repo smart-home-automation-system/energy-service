@@ -35,7 +35,9 @@ import java.util.Optional;
 //- imported, exported: the counters of the grid meter at the end of the day minus at its start (the last values before
 //  each midnight) - not known without a reading of the meter that day or before it;
 //- charged, discharged: the daily counters of the SOLAX battery the same way (battery_reading, V8);
-//- the cross-check of the SolaX cloud (CloudDays) when it was read that day.
+//- the cross-check of the SolaX cloud (CloudDays) when it was read that day;
+//- settled imported, settled exported: the grid balanced hour by hour as Tauron settles it (GridHours, HAS-612) - not
+//  known without a reading of the meter before the day or in it.
 //A database that fails decides nothing: the pass ends, the next one tries again. Bounded at LIMIT
 @Slf4j
 @Component
@@ -54,6 +56,7 @@ public class DayCloser {
     private final EnergyDayRepository energyDayRepository;
     private final StoredValues storedValues;
     private final CloudDays cloudDays;
+    private final GridHours gridHours;
     private final Clock clock;
 
     @Scheduled(initialDelayString = "PT2M", fixedDelayString = "PT1H")
@@ -95,14 +98,23 @@ public class DayCloser {
                 dailyCounter(StoredValue.BATTERY_CHARGED_TODAY, start, end),
                 dailyCounter(StoredValue.BATTERY_DISCHARGED_TODAY, start, end))
             .collectList()
-            .map(read -> row(day, read.stream().map(value -> value.orElse(null)).toList()))
+            .zipWhen(read -> settled(start, end))
+            .map(read -> row(day, read.getT1().stream().map(value -> value.orElse(null)).toList(), read.getT2()))
             .flatMap(energyDayRepository::save)
-            .doOnNext(row -> log.info("Day {} closed: production {} kWh, imported {} kWh, exported {} kWh, house load {} "
-                + "kWh", row.day(), row.production(), row.imported(), row.exported(), row.houseLoad()));
+            .doOnNext(row -> log.info("Day {} closed: production {} kWh, imported {} kWh, exported {} kWh, settled {} / {} "
+                + "kWh, house load {} kWh", row.day(), row.production(), row.imported(), row.exported(),
+                row.settledImported(), row.settledExported(), row.houseLoad()));
     }
 
-    //the six values in the order closeDay reads them, null where not known
-    private EnergyDayEntity row(final LocalDate day, final List<BigDecimal> read) {
+    //the grid of the day balanced hour by hour, empty when not known
+    private Mono<Optional<GridEnergy>> settled(final LocalDateTime start, final LocalDateTime end) {
+        return gridHours.between(start, end)
+            .map(Optional::of)
+            .defaultIfEmpty(Optional.empty());
+    }
+
+    //the six values in the order closeDay reads them, null where not known, and the grid balanced hour by hour
+    private EnergyDayEntity row(final LocalDate day, final List<BigDecimal> read, final Optional<GridEnergy> settled) {
         final BigDecimal production = DayTotals.sum(read.get(0), read.get(1));
         final DayTotals totals = new DayTotals(production, read.get(2), read.get(3), read.get(4), read.get(5));
         final Optional<CloudDays.CloudDay> cloud = cloudDays.of(day);
@@ -112,6 +124,8 @@ public class DayCloser {
             cloud.map(CloudDays.CloudDay::dailyYield).orElse(null),
             cloud.map(CloudDays.CloudDay::imported).orElse(null),
             cloud.map(CloudDays.CloudDay::exported).orElse(null),
+            settled.map(GridEnergy::settledImported).map(DayCloser::number).orElse(null),
+            settled.map(GridEnergy::settledExported).map(DayCloser::number).orElse(null),
             LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS));
     }
 
