@@ -740,7 +740,7 @@ them in IntelliJ.
     **SAUNA PREHEAT has a second writer since 2026-12-10, sauna-service 0.5.0 (HAS-595)**: the preheat of the sauna
     switches it on with a safety timer (`toggle_after` 2 h 15 min) and off. Switching it back on after an outage is a
     `Switch.Set` without a timer, so the guard of sauna-service switches off a plug drawing above 100 W with no timer and
-    no preheat of its own (the camera the plug feeds draws 3-4 W and is left on). How the load shedding and the preheat work
+    no preheat of its own (the plug feeds only the fan heater since HAS-613; the sauna camera it also fed until 2026-12-20 is on a socket of its own). How the load shedding and the preheat work
     together comes with HAS-596.
   - `PlugRules` (pure, `PlugRulesTest`): while active a plug read off for the first time is `off before` and never
     switched; one on is cut at once, or `waiting` until its draw stays below its threshold for its idle time without a
